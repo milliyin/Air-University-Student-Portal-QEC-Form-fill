@@ -1,0 +1,463 @@
+import base64
+import os
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from html import escape
+
+import httpx
+import streamlit as st
+
+API_URL = os.getenv("API_URL") or st.secrets.get("API_URL", "http://api:8000")
+FORM_LABELS = {
+    "teacher": "Teacher Evaluation",
+    "course": "Student Course Evaluation",
+    "online": "Online Learning Feedback",
+}
+RATING_LABELS = {
+    1: "A - Strongly Agree",
+    2: "B - Agree",
+    3: "C - Disagree",
+    4: "D - Strongly Disagree",
+}
+CREATOR_FOOTER = """
+<div style="margin-top:2rem;padding:1.2rem;text-align:center;border-top:1px solid #d7e2f1;color:#5f718c;">
+  Built for Air University students by
+  <a href="https://github.com/milliyin" target="_blank" rel="noopener noreferrer"><strong>milliyin</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/milliyin" target="_blank" rel="noopener noreferrer">GitHub</a>
+  &nbsp;·&nbsp;
+  <a href="https://www.linkedin.com/in/illiyin/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+  <br><small>Unofficial student utility. Not affiliated with or endorsed by Air University.</small>
+</div>
+"""
+
+st.set_page_config(
+    page_title="Air University QEC Automation",
+    page_icon="🎓",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+st.markdown(
+    """
+    <style>
+    .stApp { background: linear-gradient(135deg, #f6f9ff 0%, #eef3fb 100%); }
+    .block-container { max-width: 1080px; padding-top: 2rem; padding-bottom: 3rem; }
+    .hero {
+        padding: 2rem 2.2rem; border-radius: 22px; color: white;
+        background: linear-gradient(120deg, #071f49 0%, #124b8c 60%, #1d70b8 100%);
+        box-shadow: 0 16px 40px rgba(7, 31, 73, .18); margin-bottom: 1.5rem;
+    }
+    .hero h1 { margin: 0; font-size: 2.35rem; letter-spacing: -.03em; }
+    .hero p { margin: .55rem 0 0; color: #dbeafe; font-size: 1.03rem; }
+    .privacy-card {
+        padding: 1rem 1.2rem; border: 1px solid #cbdcf3; border-radius: 14px;
+        background: rgba(255,255,255,.84); color: #17345f; margin-bottom: 1rem;
+    }
+    .rating-guide {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: .65rem; margin: .5rem 0 1rem;
+    }
+    .rating-item {
+        background: white; border: 1px solid #d7e2f1; border-radius: 12px;
+        padding: .75rem; text-align: center; color: #17345f; font-weight: 600;
+    }
+    .catalog-grid {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: .75rem; margin: .8rem 0 1rem;
+    }
+    .catalog-card {
+        display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+        min-height: 64px; padding: .8rem 1rem; background: white;
+        border: 1px solid #d7e2f1; border-radius: 14px;
+        box-shadow: 0 3px 12px rgba(23, 52, 95, .05);
+    }
+    .catalog-card:hover { border-color: #8db3df; box-shadow: 0 5px 16px rgba(23, 52, 95, .1); }
+    .catalog-name { color: #17345f; font-weight: 600; line-height: 1.3; }
+    .pending-badge {
+        flex: 0 0 auto; padding: .25rem .55rem; border-radius: 999px;
+        background: #e8f2ff; color: #145da0; font-size: .78rem; font-weight: 700;
+    }
+    .catalog-empty {
+        padding: 1.2rem; text-align: center; color: #5f718c;
+        background: rgba(255,255,255,.65); border: 1px dashed #b9cbe0; border-radius: 14px;
+    }
+    div[data-testid="stForm"] { background: white; border-radius: 18px; padding: 1rem; }
+    div[data-testid="stMetric"] { background: white; border: 1px solid #dce6f3; padding: .7rem; border-radius: 14px; }
+    @media (max-width: 700px) {
+        .rating-guide { grid-template-columns: repeat(2, 1fr); }
+        .hero h1 { font-size: 1.75rem; }
+    }
+    </style>
+    <div class="hero">
+      <h1>🎓 Air University QEC Automation</h1>
+      <p>A faster way to review and complete your pending QEC evaluations.</p>
+    </div>
+    <div class="privacy-card">
+      🔒 <strong>Private by design:</strong> no database is used. Credentials exist only during
+      this temporary browser session and are cleared when it closes.
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def api(method: str, path: str, **kwargs) -> dict:
+    try:
+        response = httpx.request(method, f"{API_URL}{path}", timeout=600, **kwargs)
+        response.raise_for_status()
+        return response.json() if response.content else {}
+    except httpx.HTTPStatusError as exc:
+        try:
+            detail = exc.response.json().get("detail", exc.response.text)
+        except ValueError:
+            detail = exc.response.text
+        raise RuntimeError(detail) from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError("The automation service is unavailable.") from exc
+
+
+def render_service_status() -> None:
+    try:
+        status = api("GET", "/status")
+    except RuntimeError:
+        st.error("🔴 Automation server is offline. Login and submissions are temporarily unavailable.")
+        return
+
+    workers = status.get("workers", 0)
+    if status.get("status") == "operational":
+        st.success(
+            f"🟢 Server online · {status.get('active_sessions', 0)}/{status.get('capacity', 0)} "
+            f"browser slots active · {status.get('queued', 0)} waiting · "
+            f"{workers} worker{'s' if workers != 1 else ''}"
+        )
+    else:
+        st.warning("🟠 Server reachable, but no browser workers are currently available.")
+
+
+def close_session() -> None:
+    session_id = st.session_state.get("qec_session_id")
+    if session_id:
+        try:
+            api("DELETE", f"/sessions/{session_id}")
+        except RuntimeError:
+            pass
+    for key in ("qec_session_id", "captcha", "authenticated", "catalog", "queue_started_at"):
+        st.session_state.pop(key, None)
+
+
+def render_catalog(items: list[str], empty_message: str) -> None:
+    if not items:
+        st.markdown(f'<div class="catalog-empty">{escape(empty_message)}</div>', unsafe_allow_html=True)
+        return
+
+    counts = Counter(items)
+    cards = []
+    for name, count in counts.items():
+        badge = f'<span class="pending-badge">{count} pending</span>' if count > 1 else ""
+        cards.append(
+            f'<div class="catalog-card"><span class="catalog-name">{escape(name)}</span>{badge}</div>'
+        )
+    st.markdown(f'<div class="catalog-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+@st.fragment(run_every=1.2)
+def render_queue_wait(session_id: str) -> None:
+    try:
+        bootstrap = api("GET", f"/sessions/{session_id}/bootstrap")
+        service = api("GET", "/status")
+    except RuntimeError as exc:
+        st.error(str(exc))
+        if st.button("Return to start", use_container_width=True):
+            close_session()
+            st.rerun(scope="app")
+        return
+
+    if bootstrap["status"] == "ready":
+        st.session_state.captcha = bootstrap["captcha"]
+        st.session_state.authenticated = False
+        st.session_state.pop("queue_started_at", None)
+        st.rerun(scope="app")
+
+    position = bootstrap.get("position", 0)
+    elapsed = int(time.monotonic() - st.session_state.get("queue_started_at", time.monotonic()))
+    if bootstrap["status"] == "starting":
+        st.info("Your browser slot is being prepared now...")
+    else:
+        st.info(f"You are in the queue at position **{position}**. Keep this page open.")
+
+    first, second, third = st.columns(3)
+    first.metric("Queue position", position or "Starting")
+    second.metric("Waiting time", f"{elapsed} sec")
+    third.metric("Active capacity", f"{service.get('active_sessions', 0)}/{service.get('capacity', 0)}")
+    st.caption("Queued requests do not use a browser slot until admitted.")
+    st.caption("Closing this page automatically expires the queued request shortly afterward.")
+    if st.button("Cancel queued request", use_container_width=True):
+        close_session()
+        st.rerun(scope="app")
+
+
+if completion := st.session_state.get("completion_result"):
+    render_service_status()
+    st.success("QEC automation completed successfully. The temporary browser session was destroyed.")
+    total_completed = sum(completion["completed"].values())
+    summary_one, summary_two, summary_three = st.columns(3)
+    summary_one.metric("Total completed", total_completed)
+    summary_two.metric("Response used", RATING_LABELS[completion["option"]])
+    summary_three.metric("Time taken", f"{completion['elapsed']} sec")
+
+    st.subheader("Completion summary")
+    columns = st.columns(max(1, len(completion["completed"])))
+    for column, (form, count) in zip(columns, completion["completed"].items()):
+        column.metric(FORM_LABELS[form], count, "Completed")
+
+    st.info(
+        "Completed evaluation types are not shown again in this session. "
+        "Start a new session to rescan the portal for anything still pending."
+    )
+    if st.button("Check remaining evaluations", type="primary", use_container_width=True):
+        st.session_state.pop("completion_result", None)
+        st.rerun()
+    st.markdown(CREATOR_FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+
+if "qec_session_id" not in st.session_state:
+    render_service_status()
+    left, center, right = st.columns([1, 1.45, 1])
+    with center:
+        st.subheader("Start your evaluation")
+        st.write("An isolated browser will connect securely to the QEC portal.")
+        if st.button("Start secure session", type="primary", use_container_width=True):
+            try:
+                result = api("POST", "/sessions")
+                st.session_state.qec_session_id = result["session_id"]
+                st.session_state.queue_started_at = time.monotonic()
+                st.rerun()
+            except RuntimeError as exc:
+                st.error(str(exc))
+    st.markdown(CREATOR_FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+session_id = st.session_state.qec_session_id
+
+if "captcha" not in st.session_state:
+    render_service_status()
+    st.subheader("Waiting for a secure browser")
+    render_queue_wait(session_id)
+    st.markdown(CREATOR_FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+if not st.session_state.get("authenticated"):
+    render_service_status()
+    st.subheader("Sign in to the QEC portal")
+    st.caption("For security, an unused browser session closes automatically after 10 minutes.")
+    st.info(
+        "Your **QEC account is separate from the Student Portal account**. "
+        "If you have not created a QEC account, [create one here](https://portals.au.edu.pk/QEC/Default.aspx)."
+    )
+    login_column, captcha_column = st.columns([1.25, 1], gap="large")
+    with captcha_column:
+        st.markdown("#### Security code")
+        st.image(base64.b64decode(st.session_state.captcha), width=330)
+        if st.button("↻ Refresh security code", use_container_width=True):
+            try:
+                result = api("POST", f"/sessions/{session_id}/captcha")
+                st.session_state.captcha = result["captcha"]
+                st.rerun()
+            except RuntimeError as exc:
+                st.error(str(exc))
+    with login_column:
+        with st.form("login", clear_on_submit=True):
+            registration_id = st.text_input("AU Registration ID", max_chars=7, placeholder="Enter registration number")
+            password = st.text_input("Password", type="password", placeholder="Enter portal password")
+            captcha = st.text_input("Security code", max_chars=6, placeholder="Enter 6 characters")
+            submitted = st.form_submit_button("Sign in securely", type="primary", use_container_width=True)
+        if submitted:
+            validation_error = None
+            if not registration_id or not password or not captcha:
+                validation_error = "Enter your registration ID, password, and security code."
+            elif not registration_id.isdigit() or len(registration_id) > 7:
+                validation_error = "Registration ID must contain up to 7 numbers only."
+            elif len(captcha) > 6:
+                validation_error = "Security code must contain no more than 6 characters."
+
+            if validation_error:
+                st.error(validation_error)
+            else:
+                with st.spinner("Signing in and reading pending evaluations..."):
+                    try:
+                        result = api(
+                            "POST",
+                            f"/sessions/{session_id}/login",
+                            json={"registration_id": registration_id, "password": password, "captcha": captcha},
+                        )
+                        if result["authenticated"]:
+                            st.session_state.authenticated = True
+                            catalog = api("GET", f"/sessions/{session_id}/catalog")
+                            st.session_state.catalog = catalog["catalog"]
+                            st.rerun()
+                        st.session_state.captcha = result["captcha"]
+                        st.session_state.login_error = result["error"]
+                        st.rerun()
+                    except RuntimeError as exc:
+                        st.error(str(exc))
+        if login_error := st.session_state.pop("login_error", None):
+            st.error(login_error)
+            st.caption("A new security code has been generated. Enter the new code before trying again.")
+    if st.button("Cancel and clear session"):
+        close_session()
+        st.rerun()
+    st.markdown(CREATOR_FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+catalog = st.session_state.get("catalog", {"teachers": [], "courses": [], "online_courses": []})
+render_service_status()
+st.success("Signed in successfully. Pending portal information is shown below.")
+st.caption("Inactive browser sessions are released after 10 minutes so the queue can continue.")
+
+teacher_count = len(catalog["teachers"])
+course_count = len(catalog["courses"])
+online_count = len(catalog["online_courses"])
+unique_teacher_count = len(set(catalog["teachers"]))
+metric_one, metric_two, metric_three = st.columns(3)
+metric_one.metric("Teacher evaluations", teacher_count, f"{unique_teacher_count} unique teachers")
+metric_two.metric("Course subjects", course_count)
+metric_three.metric("Online subjects", online_count)
+
+st.subheader("Pending evaluations")
+teacher_tab, course_tab, online_tab = st.tabs(
+    [
+        f"Teachers ({teacher_count})",
+        f"Course subjects ({course_count})",
+        f"Online subjects ({online_count})",
+    ]
+)
+with teacher_tab:
+    render_catalog(catalog["teachers"], "No pending teacher evaluations were found.")
+with course_tab:
+    render_catalog(catalog["courses"], "No pending course evaluations were found.")
+with online_tab:
+    render_catalog(catalog["online_courses"], "No pending online-learning evaluations were found.")
+
+st.subheader("Choose your response")
+st.markdown(
+    """
+    <div class="rating-guide">
+      <div class="rating-item">A<br>Strongly Agree</div>
+      <div class="rating-item">B<br>Agree</div>
+      <div class="rating-item">C<br>Disagree</div>
+      <div class="rating-item">D<br>Strongly Disagree</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+available_forms = []
+if teacher_count:
+    available_forms.append("teacher")
+if course_count:
+    available_forms.append("course")
+if online_count:
+    available_forms.append("online")
+
+with st.form("evaluation"):
+    forms = st.multiselect(
+        "Evaluation types to complete",
+        options=available_forms,
+        default=available_forms,
+        format_func=lambda value: FORM_LABELS[value],
+        help="Only evaluation types currently detected on the portal are shown.",
+    )
+    option = st.radio(
+        "Apply this answer to all rating questions",
+        options=[1, 2, 3, 4],
+        format_func=lambda value: RATING_LABELS[value],
+        horizontal=True,
+    )
+    feedback_one, feedback_two = st.columns(2)
+    with feedback_one:
+        instructor_message = st.text_area(
+            "Instructor feedback",
+            max_chars=1000,
+            placeholder="Optional feedback for instructors",
+        )
+    with feedback_two:
+        course_message = st.text_area(
+            "Course feedback",
+            max_chars=1000,
+            placeholder="Optional feedback about courses",
+        )
+    st.warning("Review carefully. Starting automation submits the selected pending forms to the portal.")
+    confirm = st.checkbox("I reviewed my choices and authorize these QEC submissions.")
+    run = st.form_submit_button("Run QEC automation", type="primary", use_container_width=True)
+
+if run:
+    if not forms:
+        st.error("Select at least one available evaluation type.")
+    elif not confirm:
+        st.error("Confirm the submission before continuing.")
+    else:
+        st.subheader("Automation progress")
+        progress_bar = st.progress(0, text="Preparing selected evaluations...")
+        status_box = st.empty()
+        metric_one, metric_two, metric_three = st.columns(3)
+        completed_metric = metric_one.empty()
+        total_metric = metric_two.empty()
+        elapsed_metric = metric_three.empty()
+        activity_box = st.empty()
+        started_at = time.monotonic()
+
+        payload = {
+            "forms": forms,
+            "option": option,
+            "instructor_message": instructor_message,
+            "course_message": course_message,
+            "catalog": catalog,
+            "confirm_submission": confirm,
+        }
+
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(
+                    api,
+                    "POST",
+                    f"/sessions/{session_id}/evaluations",
+                    json=payload,
+                )
+                while not future.done():
+                    elapsed = int(time.monotonic() - started_at)
+                    try:
+                        progress = api("GET", f"/sessions/{session_id}/progress")
+                    except RuntimeError:
+                        progress = {"percent": 0, "message": "Preparing browser automation...", "events": []}
+
+                    percent = max(0, min(100, progress.get("percent", 0)))
+                    progress_bar.progress(percent, text=progress.get("message", "Working..."))
+                    status_box.info(f"Current step: **{progress.get('stage', 'starting').replace('_', ' ').title()}**")
+                    completed_metric.metric("Completed", progress.get("completed", 0))
+                    total_metric.metric("Detected total", progress.get("total", 0))
+                    elapsed_metric.metric("Elapsed", f"{elapsed} sec")
+                    events = progress.get("events", [])
+                    if events:
+                        activity_box.code("\n".join(f"✓ {event}" for event in events), language=None)
+                    time.sleep(0.8)
+
+                result = future.result()
+
+            elapsed = int(time.monotonic() - started_at)
+            progress_bar.progress(100, text="All selected evaluations finished.")
+            close_session()
+            st.session_state.completion_result = {
+                "completed": result["completed"],
+                "option": option,
+                "elapsed": elapsed,
+            }
+            st.rerun()
+        except RuntimeError as exc:
+            st.error(str(exc))
+
+if st.button("Sign out without submitting"):
+    close_session()
+    st.rerun()
+
+st.markdown(CREATOR_FOOTER, unsafe_allow_html=True)

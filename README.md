@@ -1,0 +1,49 @@
+# QEC Assistant
+
+A Streamlit website backed by isolated Playwright workers. Users solve the portal CAPTCHA themselves. Credentials and responses are held only long enough to perform a run; Redis persistence is disabled and no database is used.
+
+## Run locally
+
+```powershell
+docker compose up --build --scale worker=3
+```
+
+Open <http://localhost:8501>. Each worker can maintain multiple isolated browser contexts, and additional workers can be added with `--scale worker=N`.
+
+Session creation uses a capacity-aware Redis queue. Each worker admits at most `WORKER_MAX_SESSIONS` active browser contexts (4 by default); additional users see their live queue position until a slot becomes available.
+
+After login, the application reads the currently available teacher, course, and online-learning dropdowns and shows them before the user confirms a submission. Ratings are presented as A (Strongly Agree), B (Agree), C (Disagree), and D (Strongly Disagree).
+
+The QEC account is separate from the Student Portal account. New users can register at <https://portals.au.edu.pk/QEC/Default.aspx>.
+
+## Privacy model
+
+- HTTPS must be configured at the deployment proxy.
+- Passwords are sent only in a short-lived Redis command consumed by the assigned worker.
+- Redis snapshots and append-only persistence are disabled.
+- Browser contexts expire after 10 minutes and are closed after completion.
+- Do not enable request-body logging at the proxy or hosting provider.
+
+This architecture does not mean credentials stay on the user's device; they temporarily pass through the host's server memory.
+
+## Deployment
+
+Deploy `compose.yaml` on a Docker-capable VPS or a platform that supports private services and replicas. Expose only the `web` service. Keep Redis, API, and workers on the private network. Put an HTTPS reverse proxy in front of port 8501.
+
+The portal markup can change. Verify the selectors against a test account before public deployment.
+
+## Streamlit Community Cloud
+
+Streamlit Community Cloud can host `streamlit_app.py`, but it cannot run this complete Docker Compose stack. The FastAPI coordinator, Redis, and Playwright workers must first be deployed on a Docker-capable host such as Railway, Render, Fly.io, or a VPS.
+
+After deploying the backend, set the Streamlit Community Cloud secret:
+
+```toml
+API_URL = "https://your-api.example.com"
+```
+
+The application reads `API_URL` from either an environment variable or Streamlit secrets.
+
+## Credits
+
+Created by [milliyin](https://github.com/milliyin). Follow on [GitHub](https://github.com/milliyin) and [LinkedIn](https://www.linkedin.com/in/illiyin/).

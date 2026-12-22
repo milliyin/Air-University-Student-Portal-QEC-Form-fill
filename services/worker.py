@@ -1,0 +1,372 @@
+import asyncio
+import base64
+import json
+import os
+import socket
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from playwright.async_api import Browser, BrowserContext, Page, async_playwright
+from redis.asyncio import Redis
+
+from services.common import (
+    NEW_SESSION_QUEUE,
+    QUEUE_HEARTBEAT_SECONDS,
+    SESSION_TTL_SECONDS,
+    WORKER_SET,
+    bootstrap_key,
+    owner_key,
+    redis_client,
+    progress_key,
+    response_key,
+    worker_queue,
+    worker_state_key,
+)
+
+BASE_URL = "https://portals.au.edu.pk/qec"
+LOGIN_URL = f"{BASE_URL}/login.aspx"
+FORM_CONFIG = {
+    "teacher": {
+        "url": f"{BASE_URL}/p10.aspx",
+        "dropdown": "#ctl00_ContentPlaceHolder2_ddlTeacher",
+        "questions": 16,
+        "prefix": "ctl00_ContentPlaceHolder2",
+    },
+    "course": {
+        "url": f"{BASE_URL}/p1.aspx",
+        "dropdown": "#ctl00_ContentPlaceHolder2_cmb_courses",
+        "questions": 12,
+        "prefix": "ctl00_ContentPlaceHolder2",
+    },
+    "online": {
+        "url": f"{BASE_URL}/p10a_learning_online_form.aspx",
+        "dropdown": "#ctl00_ContentPlaceHolder1_cmb_courses",
+        "questions": 15,
+        "prefix": "ctl00_ContentPlaceHolder1",
+    },
+}
+
+
+@dataclass
+class BrowserSession:
+    context: BrowserContext
+    page: Page
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    expiry_task: asyncio.Task | None = None
+
+
+class AutomationWorker:
+    def __init__(self) -> None:
+        self.worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
+        self.redis: Redis = redis_client()
+        self.browser: Browser | None = None
+        self.sessions: dict[str, BrowserSession] = {}
+        self.capacity = int(os.getenv("WORKER_MAX_SESSIONS", "4"))
+
+    async def captcha(self, page: Page) -> str:
+        image = page.locator("#ctl00_ContentPlaceHolder2_imgCaptcha")
+        await image.wait_for(state="visible", timeout=15_000)
+        return base64.b64encode(await image.screenshot(type="png")).decode("ascii")
+
+    async def expire_later(self, session_id: str) -> None:
+        await asyncio.sleep(SESSION_TTL_SECONDS)
+        await self.close_session(session_id)
+
+    def reset_expiry(self, session_id: str) -> None:
+        session = self.sessions[session_id]
+        if session.expiry_task:
+            session.expiry_task.cancel()
+        session.expiry_task = asyncio.create_task(self.expire_later(session_id))
+
+    async def close_session(self, session_id: str) -> None:
+        session = self.sessions.pop(session_id, None)
+        if session is None:
+            return
+        current = asyncio.current_task()
+        if session.expiry_task and session.expiry_task is not current:
+            session.expiry_task.cancel()
+        await session.context.close()
+
+    async def publish_progress(self, session_id: str, progress: dict[str, Any]) -> None:
+        await self.redis.set(progress_key(session_id), json.dumps(progress), ex=SESSION_TTL_SECONDS)
+
+    async def handle_create(self, session_id: str) -> dict[str, Any]:
+        assert self.browser is not None
+        bootstrap = await self.redis.hgetall(bootstrap_key(session_id))
+        last_seen = float(bootstrap.get("last_seen", "0"))
+        if not bootstrap or time.time() - last_seen > QUEUE_HEARTBEAT_SECONDS:
+            await self.redis.delete(bootstrap_key(session_id))
+            return {"ok": False, "error": "Queued request expired because the user left the page."}
+        context = await self.browser.new_context(ignore_https_errors=False)
+        page = await context.new_page()
+        try:
+            await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+            self.sessions[session_id] = BrowserSession(context=context, page=page)
+            await self.redis.set(owner_key(session_id), self.worker_id, ex=SESSION_TTL_SECONDS)
+            self.reset_expiry(session_id)
+            return {"ok": True, "worker_id": self.worker_id, "captcha": await self.captcha(page)}
+        except Exception:
+            await context.close()
+            raise
+
+    async def handle_captcha(self, session_id: str) -> dict[str, Any]:
+        session = self.sessions[session_id]
+        await session.page.evaluate("refreshLoginCaptcha()")
+        await session.page.wait_for_timeout(500)
+        self.reset_expiry(session_id)
+        return {"ok": True, "captcha": await self.captcha(session.page)}
+
+    async def handle_login(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        session = self.sessions[session_id]
+        page = session.page
+        await page.locator("#ctl00_ContentPlaceHolder2_txt_regid").fill(payload["registration_id"])
+        await page.locator("#ctl00_ContentPlaceHolder2_txt_password").fill(payload["password"])
+        await page.locator("#ctl00_ContentPlaceHolder2_txtCaptcha").fill(payload["captcha"].upper())
+        await page.locator("#ctl00_ContentPlaceHolder2_btnAccountlogin").click()
+        await page.wait_for_load_state("domcontentloaded")
+        self.reset_expiry(session_id)
+        if await page.locator("#ctl00_ContentPlaceHolder2_txtCaptcha").count():
+            error = (await page.locator("#ctl00_ContentPlaceHolder2_lblError").inner_text()).strip()
+            await page.evaluate("refreshLoginCaptcha()")
+            await page.wait_for_timeout(500)
+            return {
+                "ok": True,
+                "authenticated": False,
+                "error": error or "Login failed. Check the credentials and security code.",
+                "captcha": await self.captcha(page),
+            }
+        return {"ok": True, "authenticated": True}
+
+    async def available_options(self, page: Page, form: str) -> list[str]:
+        config = FORM_CONFIG[form]
+        await page.goto(config["url"], wait_until="domcontentloaded", timeout=30_000)
+        if "login.aspx" in page.url.lower():
+            raise RuntimeError("Portal session expired. Start again.")
+        dropdown = page.locator(config["dropdown"])
+        if not await dropdown.count():
+            return []
+        options = await dropdown.locator("option").all_inner_texts()
+        return [text.strip() for text in options[1:] if text.strip()]
+
+    async def handle_catalog(self, session_id: str) -> dict[str, Any]:
+        session = self.sessions[session_id]
+        catalog = {
+            "teachers": await self.available_options(session.page, "teacher"),
+            "courses": await self.available_options(session.page, "course"),
+            "online_courses": await self.available_options(session.page, "online"),
+        }
+        self.reset_expiry(session_id)
+        return {"ok": True, "catalog": catalog}
+
+    async def fill_current_form(self, page: Page, config: dict[str, Any], payload: dict[str, Any]) -> bool:
+        dropdown = page.locator(config["dropdown"])
+        if not await dropdown.count() or await dropdown.locator("option").count() <= 1:
+            return False
+        await dropdown.select_option(index=1)
+        await page.wait_for_timeout(1200)
+        prefix = config["prefix"]
+        for question in range(1, config["questions"] + 1):
+            answer = page.locator(f"#{prefix}_q{question}_{payload['option']}")
+            if await answer.count():
+                await answer.check(force=True)
+        instructor = page.locator(f"#{prefix}_q20")
+        if await instructor.count() and payload["instructor_message"]:
+            await instructor.fill(payload["instructor_message"])
+        course = page.locator(f"#{prefix}_q21")
+        if await course.count() and payload["course_message"]:
+            await course.fill(payload["course_message"])
+        save = page.locator(f"#{prefix}_btnSave")
+        page.once("dialog", lambda dialog: asyncio.create_task(dialog.accept()))
+        await save.click()
+        await page.wait_for_timeout(700)
+        return True
+
+    async def evaluate_form(
+        self,
+        session_id: str,
+        page: Page,
+        form: str,
+        payload: dict[str, Any],
+        expected_count: int,
+        total_expected: int,
+        overall_completed: int,
+        events: list[str],
+    ) -> int:
+        config = FORM_CONFIG[form]
+        completed = 0
+        max_forms = int(os.getenv("MAX_FORMS_PER_TYPE", "50"))
+        form_limit = min(expected_count, max_forms)
+        for _ in range(form_limit):
+            await page.goto(config["url"], wait_until="domcontentloaded", timeout=30_000)
+            if "login.aspx" in page.url.lower():
+                raise RuntimeError("Portal session expired. Start again.")
+            if not await self.fill_current_form(page, config, payload):
+                break
+            completed += 1
+            current_total = overall_completed + completed
+            events.append(f"Completed {form} evaluation {completed}.")
+            await self.publish_progress(
+                session_id,
+                {
+                    "status": "running",
+                    "stage": form,
+                    "message": f"Completed {completed} {form} evaluation{'s' if completed != 1 else ''}.",
+                    "completed": current_total,
+                    "total": total_expected,
+                    "percent": min(99, int(current_total / max(total_expected, 1) * 100)),
+                    "events": events[-12:],
+                },
+            )
+        return completed
+
+    async def handle_evaluate(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        session = self.sessions[session_id]
+        if session.expiry_task:
+            session.expiry_task.cancel()
+            session.expiry_task = None
+        results: dict[str, int] = {}
+        catalog = payload.get("catalog", {})
+        expected_by_form = {
+            "teacher": len(catalog.get("teachers", [])),
+            "course": len(catalog.get("courses", [])),
+            "online": len(catalog.get("online_courses", [])),
+        }
+        total_expected = sum(expected_by_form[form] for form in payload["forms"])
+        overall_completed = 0
+        events = ["Automation started."]
+        await self.publish_progress(
+            session_id,
+            {
+                "status": "running",
+                "stage": "starting",
+                "message": "Preparing the selected QEC forms...",
+                "completed": 0,
+                "total": total_expected,
+                "percent": 2,
+                "events": events,
+            },
+        )
+        try:
+            for form in payload["forms"]:
+                events.append(f"Started {form} evaluations.")
+                await self.publish_progress(
+                    session_id,
+                    {
+                        "status": "running",
+                        "stage": form,
+                        "message": f"Processing {form} evaluations...",
+                        "completed": overall_completed,
+                        "total": total_expected,
+                        "percent": min(99, int(overall_completed / max(total_expected, 1) * 100)),
+                        "events": events[-12:],
+                    },
+                )
+                results[form] = await self.evaluate_form(
+                    session_id,
+                    session.page,
+                    form,
+                    payload,
+                    expected_by_form[form],
+                    total_expected,
+                    overall_completed,
+                    events,
+                )
+                overall_completed += results[form]
+            events.append("All selected evaluations finished.")
+            await self.publish_progress(
+                session_id,
+                {
+                    "status": "completed",
+                    "stage": "completed",
+                    "message": "All selected evaluations finished.",
+                    "completed": overall_completed,
+                    "total": total_expected,
+                    "percent": 100,
+                    "events": events[-12:],
+                },
+            )
+            return {"ok": True, "completed": results}
+        except Exception as exc:
+            events.append(f"Stopped: {exc}")
+            await self.publish_progress(
+                session_id,
+                {
+                    "status": "failed",
+                    "stage": "error",
+                    "message": str(exc),
+                    "completed": overall_completed,
+                    "total": total_expected,
+                    "percent": min(99, int(overall_completed / max(total_expected, 1) * 100)),
+                    "events": events[-12:],
+                },
+            )
+            raise
+        finally:
+            await self.close_session(session_id)
+
+    async def execute(self, command: dict[str, Any]) -> dict[str, Any]:
+        session_id = command["session_id"]
+        action = command["action"]
+        if action == "create":
+            return await self.handle_create(session_id)
+        if session_id not in self.sessions:
+            return {"ok": False, "error": "Browser session expired. Start again."}
+        session = self.sessions[session_id]
+        async with session.lock:
+            if action == "captcha":
+                return await self.handle_captcha(session_id)
+            if action == "login":
+                return await self.handle_login(session_id, command["payload"])
+            if action == "catalog":
+                return await self.handle_catalog(session_id)
+            if action == "evaluate":
+                return await self.handle_evaluate(session_id, command["payload"])
+            if action == "close":
+                await self.close_session(session_id)
+                return {"ok": True}
+        return {"ok": False, "error": "Unsupported worker command."}
+
+    async def process(self, raw: str) -> None:
+        command = json.loads(raw)
+        try:
+            result = await self.execute(command)
+        except Exception as exc:
+            result = {"ok": False, "error": str(exc)}
+            if command["action"] != "create":
+                await self.close_session(command["session_id"])
+        key = response_key(command["request_id"])
+        await self.redis.rpush(key, json.dumps(result))
+        await self.redis.expire(key, 60)
+
+    async def run(self) -> None:
+        async with async_playwright() as playwright:
+            self.browser = await playwright.chromium.launch(headless=True)
+            try:
+                while True:
+                    await self.redis.zadd(WORKER_SET, {self.worker_id: time.time()})
+                    await self.redis.set(
+                        worker_state_key(self.worker_id),
+                        json.dumps({"active": len(self.sessions), "capacity": self.capacity}),
+                        ex=15,
+                    )
+                    queues = [worker_queue(self.worker_id)]
+                    if len(self.sessions) < self.capacity:
+                        queues.append(NEW_SESSION_QUEUE)
+                    item = await self.redis.blpop(queues, timeout=5)
+                    if item:
+                        if item[0] == NEW_SESSION_QUEUE:
+                            await self.process(item[1])
+                        else:
+                            asyncio.create_task(self.process(item[1]))
+            finally:
+                await self.redis.zrem(WORKER_SET, self.worker_id)
+                await self.redis.delete(worker_state_key(self.worker_id))
+                await asyncio.gather(*(self.close_session(key) for key in list(self.sessions)))
+                await self.browser.close()
+                await self.redis.aclose()
+
+
+if __name__ == "__main__":
+    asyncio.run(AutomationWorker().run())
