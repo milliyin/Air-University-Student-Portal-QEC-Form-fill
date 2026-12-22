@@ -7,6 +7,7 @@ from html import escape
 
 import httpx
 import streamlit as st
+import streamlit.components.v1 as components
 
 API_URL = os.getenv("API_URL") or st.secrets.get("API_URL", "http://api:8000")
 FORM_LABELS = {
@@ -30,6 +31,15 @@ CREATOR_FOOTER = """
   <a href="https://www.linkedin.com/in/illiyin/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
   <br><small>Unofficial student utility. Not affiliated with or endorsed by Air University.</small>
 </div>
+"""
+CLARITY_TRACKING = """
+<script type="text/javascript">
+    (function(c,l,a,r,i,t,y){
+        c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
+        t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
+        y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+    })(window, document, "clarity", "script", "zx8hgb02kd");
+</script>
 """
 
 st.set_page_config(
@@ -99,6 +109,7 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+components.html(CLARITY_TRACKING, height=0, width=0)
 
 
 def api(method: str, path: str, **kwargs) -> dict:

@@ -36,6 +36,8 @@ The portal markup can change. Verify the selectors against a test account before
 
 Streamlit Community Cloud can host `streamlit_app.py`, but it cannot run this complete Docker Compose stack. The FastAPI coordinator, Redis, and Playwright workers must first be deployed on a Docker-capable host such as Railway, Render, Fly.io, or a VPS.
 
+`requirements.txt` contains only the Streamlit UI dependencies for Community Cloud. Docker installs `requirements-backend.txt`, which adds FastAPI, Redis, and Playwright for the backend services.
+
 After deploying the backend, set the Streamlit Community Cloud secret:
 
 ```toml
@@ -47,5 +49,9 @@ The application reads `API_URL` from either an environment variable or Streamlit
 ## Credits
 
 Created by [milliyin](https://github.com/milliyin). Follow on [GitHub](https://github.com/milliyin) and [LinkedIn](https://www.linkedin.com/in/illiyin/).
+
+## Traffic analytics
+
+Microsoft Clarity project `zx8hgb02kd` is loaded by the Streamlit UI for traffic analytics. Keep passwords, CAPTCHA values, registration IDs, and free-text feedback masked in the Clarity project settings, and disclose analytics usage in the published privacy notice.
 
 The original Selenium scripts remain available at the repository root and in `main/` for historical reference. Thanks to `@TheFlash2k` for the earlier script foundations.
