@@ -24,9 +24,9 @@ CREATOR_FOOTER = """
 <div style="margin-top:2rem;padding:1.2rem;text-align:center;border-top:1px solid #d7e2f1;color:#5f718c;">
   Built for Air University students by
   <a href="https://github.com/milliyin" target="_blank" rel="noopener noreferrer"><strong>milliyin</strong></a>
-  &nbsp;·&nbsp;
+  &nbsp;Â·&nbsp;
   <a href="https://github.com/milliyin" target="_blank" rel="noopener noreferrer">GitHub</a>
-  &nbsp;·&nbsp;
+  &nbsp;Â·&nbsp;
   <a href="https://www.linkedin.com/in/illiyin/" target="_blank" rel="noopener noreferrer">LinkedIn</a>
   <br><small>Unofficial student utility. Not affiliated with or endorsed by Air University.</small>
 </div>
@@ -34,7 +34,7 @@ CREATOR_FOOTER = """
 
 st.set_page_config(
     page_title="Air University QEC Automation",
-    page_icon="🎓",
+    page_icon="ðŸŽ“",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -89,11 +89,11 @@ st.markdown(
     }
     </style>
     <div class="hero">
-      <h1>🎓 Air University QEC Automation</h1>
+      <h1>ðŸŽ“ Air University QEC Automation</h1>
       <p>A faster way to review and complete your pending QEC evaluations.</p>
     </div>
     <div class="privacy-card">
-      🔒 <strong>Private by design:</strong> no database is used. Credentials exist only during
+      ðŸ”’ <strong>Private by design:</strong> no database is used. Credentials exist only during
       this temporary browser session and are cleared when it closes.
     </div>
     """,
@@ -120,18 +120,18 @@ def render_service_status() -> None:
     try:
         status = api("GET", "/status")
     except RuntimeError:
-        st.error("🔴 Automation server is offline. Login and submissions are temporarily unavailable.")
+        st.error("ðŸ”´ Automation server is offline. Login and submissions are temporarily unavailable.")
         return
 
     workers = status.get("workers", 0)
     if status.get("status") == "operational":
         st.success(
-            f"🟢 Server online · {status.get('active_sessions', 0)}/{status.get('capacity', 0)} "
-            f"browser slots active · {status.get('queued', 0)} waiting · "
+            f"ðŸŸ¢ Server online Â· {status.get('active_sessions', 0)}/{status.get('capacity', 0)} "
+            f"browser slots active Â· {status.get('queued', 0)} waiting Â· "
             f"{workers} worker{'s' if workers != 1 else ''}"
         )
     else:
-        st.warning("🟠 Server reachable, but no browser workers are currently available.")
+        st.warning("ðŸŸ  Server reachable, but no browser workers are currently available.")
 
 
 def close_session() -> None:
@@ -259,7 +259,7 @@ if not st.session_state.get("authenticated"):
     with captcha_column:
         st.markdown("#### Security code")
         st.image(base64.b64decode(st.session_state.captcha), width=330)
-        if st.button("↻ Refresh security code", use_container_width=True):
+        if st.button("â†» Refresh security code", use_container_width=True):
             try:
                 result = api("POST", f"/sessions/{session_id}/captcha")
                 st.session_state.captcha = result["captcha"]
@@ -439,7 +439,7 @@ if run:
                     elapsed_metric.metric("Elapsed", f"{elapsed} sec")
                     events = progress.get("events", [])
                     if events:
-                        activity_box.code("\n".join(f"✓ {event}" for event in events), language=None)
+                        activity_box.code("\n".join(f"âœ“ {event}" for event in events), language=None)
                     time.sleep(0.8)
 
                 result = future.result()

@@ -1,6 +1,6 @@
-# QEC Assistant
+# Air University QEC Automation
 
-A Streamlit website backed by isolated Playwright workers. Users solve the portal CAPTCHA themselves. Credentials and responses are held only long enough to perform a run; Redis persistence is disabled and no database is used.
+A Streamlit website that fills Air University teacher, student course, and online-learning QEC forms. It is backed by isolated Playwright workers, and users solve the portal CAPTCHA themselves. Credentials and responses are held only long enough to perform a run; Redis persistence is disabled and no database is used.
 
 ## Run locally
 
@@ -47,3 +47,5 @@ The application reads `API_URL` from either an environment variable or Streamlit
 ## Credits
 
 Created by [milliyin](https://github.com/milliyin). Follow on [GitHub](https://github.com/milliyin) and [LinkedIn](https://www.linkedin.com/in/illiyin/).
+
+The original Selenium scripts remain available at the repository root and in `main/` for historical reference. Thanks to `@TheFlash2k` for the earlier script foundations.
