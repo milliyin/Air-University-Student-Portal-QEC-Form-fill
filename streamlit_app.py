@@ -64,6 +64,37 @@ st.markdown(
         padding: 1rem 1.2rem; border: 1px solid #cbdcf3; border-radius: 14px;
         background: rgba(255,255,255,.84); color: #17345f; margin-bottom: 1rem;
     }
+    .journey {
+        display: grid; grid-template-columns: repeat(4, 1fr); gap: .55rem;
+        margin: 0 0 1.3rem;
+    }
+    .journey-step {
+        padding: .7rem .8rem; border-radius: 12px; text-align: center;
+        background: rgba(255,255,255,.74); border: 1px solid #d7e2f1;
+        color: #687994; font-size: .86rem; font-weight: 650;
+    }
+    .journey-step.active { background: #123f78; color: white; border-color: #123f78; }
+    .journey-step.done { background: #e5f7ee; color: #11643c; border-color: #b9e6ce; }
+    .feature-grid {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; margin: 1rem 0 1.5rem;
+    }
+    .feature-card {
+        background: rgba(255,255,255,.86); border: 1px solid #d7e2f1;
+        border-radius: 16px; padding: 1rem; box-shadow: 0 5px 20px rgba(23,52,95,.05);
+    }
+    .feature-card strong { display: block; color: #143b6b; margin-bottom: .25rem; }
+    .feature-card span { color: #687994; font-size: .88rem; line-height: 1.45; }
+    .pulse-line {
+        height: 5px; border-radius: 99px; margin: .8rem 0 1.2rem;
+        background: linear-gradient(90deg, #d8e7f8 10%, #1d70b8 45%, #d8e7f8 80%);
+        background-size: 220% 100%; animation: loading 1.5s linear infinite;
+    }
+    @keyframes loading { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    .ready-card {
+        padding: 1rem 1.2rem; border-radius: 15px; margin: .75rem 0 1rem;
+        color: #17345f; background: linear-gradient(100deg, #eaf4ff, #eefbf5);
+        border: 1px solid #c6ddf3;
+    }
     .rating-guide {
         display: grid; grid-template-columns: repeat(4, 1fr); gap: .65rem; margin: .5rem 0 1rem;
     }
@@ -95,6 +126,8 @@ st.markdown(
     div[data-testid="stMetric"] { background: white; border: 1px solid #dce6f3; padding: .7rem; border-radius: 14px; }
     @media (max-width: 700px) {
         .rating-guide { grid-template-columns: repeat(2, 1fr); }
+        .feature-grid { grid-template-columns: 1fr; }
+        .journey { grid-template-columns: repeat(2, 1fr); }
         .hero h1 { font-size: 1.75rem; }
     }
     </style>
@@ -177,6 +210,15 @@ def render_catalog(items: list[str], empty_message: str) -> None:
     st.markdown(f'<div class="catalog-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
 
+def render_journey(active_step: int) -> None:
+    labels = ("Connect", "Sign in", "Review", "Complete")
+    steps = []
+    for index, label in enumerate(labels, start=1):
+        state = "done" if index < active_step else "active" if index == active_step else ""
+        steps.append(f'<div class="journey-step {state}">{index}. {label}</div>')
+    st.markdown(f'<div class="journey">{"".join(steps)}</div>', unsafe_allow_html=True)
+
+
 @st.fragment(run_every=1.2)
 def render_queue_wait(session_id: str) -> None:
     try:
@@ -199,6 +241,7 @@ def render_queue_wait(session_id: str) -> None:
     elapsed = int(time.monotonic() - st.session_state.get("queue_started_at", time.monotonic()))
     if bootstrap["status"] == "starting":
         st.info("Your browser slot is being prepared now. The university portal can take 10-30 seconds to respond.")
+        st.markdown('<div class="pulse-line"></div>', unsafe_allow_html=True)
     else:
         st.info(f"You are in the queue at position **{position}**. Keep this page open.")
 
@@ -214,7 +257,11 @@ def render_queue_wait(session_id: str) -> None:
 
 
 if completion := st.session_state.get("completion_result"):
+    render_journey(4)
     render_service_status()
+    if not st.session_state.get("celebrated"):
+        st.balloons()
+        st.session_state.celebrated = True
     st.success("QEC automation completed successfully. The temporary browser session was destroyed.")
     total_completed = sum(completion["completed"].values())
     summary_one, summary_two, summary_three = st.columns(3)
@@ -233,13 +280,25 @@ if completion := st.session_state.get("completion_result"):
     )
     if st.button("Check remaining evaluations", type="primary", use_container_width=True):
         st.session_state.pop("completion_result", None)
+        st.session_state.pop("celebrated", None)
         st.rerun()
     st.markdown(CREATOR_FOOTER, unsafe_allow_html=True)
     st.stop()
 
 
 if "qec_session_id" not in st.session_state:
+    render_journey(1)
     render_service_status()
+    st.markdown(
+        """
+        <div class="feature-grid">
+          <div class="feature-card"><strong>Quick setup</strong><span>Connect, sign in, review, and run. No installation needed.</span></div>
+          <div class="feature-card"><strong>You stay in control</strong><span>See every pending teacher and subject before anything is submitted.</span></div>
+          <div class="feature-card"><strong>Nothing stored</strong><span>Your temporary browser is destroyed as soon as the run finishes.</span></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     left, center, right = st.columns([1, 1.45, 1])
     with center:
         st.subheader("Start your evaluation")
@@ -258,6 +317,7 @@ if "qec_session_id" not in st.session_state:
 session_id = st.session_state.qec_session_id
 
 if "captcha" not in st.session_state:
+    render_journey(1)
     render_service_status()
     st.subheader("Waiting for a secure browser")
     render_queue_wait(session_id)
@@ -265,6 +325,7 @@ if "captcha" not in st.session_state:
     st.stop()
 
 if not st.session_state.get("authenticated"):
+    render_journey(2)
     render_service_status()
     st.subheader("Sign in to the QEC portal")
     st.caption("For security, an unused browser session closes automatically after 10 minutes.")
@@ -284,6 +345,7 @@ if not st.session_state.get("authenticated"):
             except RuntimeError as exc:
                 st.error(str(exc))
     with login_column:
+        st.caption("Use the credentials created specifically on the QEC portal.")
         with st.form("login", clear_on_submit=True):
             registration_id = st.text_input("AU Registration ID", max_chars=7, placeholder="Enter registration number")
             password = st.text_input("Password", type="password", placeholder="Enter portal password")
@@ -328,6 +390,7 @@ if not st.session_state.get("authenticated"):
     st.stop()
 
 catalog = st.session_state.get("catalog", {"teachers": [], "courses": [], "online_courses": []})
+render_journey(3)
 render_service_status()
 st.success("Signed in successfully. Pending portal information is shown below.")
 st.caption("Inactive browser sessions are released after 10 minutes so the queue can continue.")
@@ -376,6 +439,18 @@ if course_count:
     available_forms.append("course")
 if online_count:
     available_forms.append("online")
+
+total_pending = teacher_count + course_count + online_count
+st.markdown(
+    f"""
+    <div class="ready-card">
+      <strong>Ready when you are.</strong> The portal currently shows
+      <strong>{total_pending} pending evaluation{'s' if total_pending != 1 else ''}</strong>.
+      Choose one response, add optional feedback, and review before running.
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 with st.form("evaluation"):
     forms = st.multiselect(
