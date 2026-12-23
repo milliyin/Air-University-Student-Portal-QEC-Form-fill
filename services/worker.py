@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from playwright.async_api import Browser, BrowserContext, Page, async_playwright
+from playwright.async_api import Browser, BrowserContext, Error as PlaywrightError, Page, async_playwright
 from redis.asyncio import Redis
 
 from services.common import (
@@ -220,9 +220,24 @@ class AutomationWorker:
         save = page.locator(f"#{prefix}_btnSave")
         page.once("dialog", lambda dialog: asyncio.create_task(dialog.accept()))
         await save.click()
-        await page.wait_for_timeout(700)
-        current_dropdown = page.locator(config["dropdown"])
-        pending_after = await current_dropdown.locator("option").count() if await current_dropdown.count() else 0
+        try:
+            await page.wait_for_load_state("domcontentloaded", timeout=10_000)
+        except PlaywrightError:
+            pass
+
+        pending_after = pending_before
+        for _ in range(3):
+            try:
+                await page.goto(config["url"], wait_until="domcontentloaded", timeout=30_000)
+                current_dropdown = page.locator(config["dropdown"])
+                pending_after = (
+                    await current_dropdown.locator("option").count()
+                    if await current_dropdown.count()
+                    else 0
+                )
+                break
+            except PlaywrightError:
+                await page.wait_for_timeout(500)
         if pending_after >= pending_before:
             portal_error = page.locator(
                 "#ctl00_ContentPlaceHolder2_lblerror, #ctl00_ContentPlaceHolder2_lblError, "
