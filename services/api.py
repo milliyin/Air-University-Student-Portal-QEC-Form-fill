@@ -34,6 +34,12 @@ class EvaluationRequest(BaseModel):
     option: int = Field(ge=1, le=4)
     instructor_message: str = Field(default="", max_length=1000)
     course_message: str = Field(default="", max_length=1000)
+    course_worked_best: str = Field(default="", max_length=100)
+    course_improvements: str = Field(default="", max_length=100)
+    course_same_teacher: str = Field(default="", max_length=100)
+    teacher_strengths: str = Field(default="", max_length=100)
+    teacher_improvements: str = Field(default="", max_length=100)
+    teacher_future_course: str = Field(default="", max_length=100)
     catalog: dict[str, list[str]] = Field(default_factory=dict)
     confirm_submission: bool
 
@@ -171,6 +177,30 @@ async def progress(session_id: str) -> dict:
 async def run_evaluations(session_id: str, request: EvaluationRequest) -> dict:
     if not request.confirm_submission:
         raise HTTPException(status_code=400, detail="Submission must be explicitly confirmed.")
+    if "course" in request.forms and not all(
+        value.strip()
+        for value in (
+            request.course_worked_best,
+            request.course_improvements,
+            request.course_same_teacher,
+        )
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="All three Student Course open-ended responses are required.",
+        )
+    if "teacher" in request.forms and not all(
+        value.strip()
+        for value in (
+            request.teacher_strengths,
+            request.teacher_improvements,
+            request.teacher_future_course,
+        )
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="All three Teacher Evaluation open-ended responses are required.",
+        )
     return await dispatch(session_id, "evaluate", request.model_dump())
 
 

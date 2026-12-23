@@ -3,13 +3,13 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.service import Service
-from selenium.common.exceptions import UnexpectedAlertPresentException, NoAlertPresentException , TimeoutException
+from selenium.common.exceptions import TimeoutException
 from webdriver_manager.chrome import ChromeDriverManager
 import time
 
 #made by https://github.com/milliyin
 
-def autofiller3(id,password,option,msg,cmsg,teachers):
+def autofiller3(id,password,option,strengths,improvements,future_course,teachers):
 
     # Selenium setup
     service = Service(ChromeDriverManager().install())
@@ -26,13 +26,10 @@ def autofiller3(id,password,option,msg,cmsg,teachers):
 
 
     # Function to execute script on the page
-    def execute_script(option, instructor_message, course_message):
+    def execute_script(option, strengths, improvements, future_course):
         script = f"""
         function TeacherEvaluation() {{
             let option = {option}; // Rating option passed from Python
-            let InstructorMessage = "{instructor_message}"; // Instructor feedback passed from Python
-            let CourseMessage = "{course_message}"; // Course feedback passed from Python
-
             let teacher = document.querySelector("#ctl00_ContentPlaceHolder2_ddlTeacher");
             let course = document.querySelector("#ctl00_ContentPlaceHolder2_ddlCourse");
 
@@ -59,7 +56,7 @@ def autofiller3(id,password,option,msg,cmsg,teachers):
             }}
 
             let selector = "#ctl00_ContentPlaceHolder2_q{{VAR}}_{{OPTION}}";
-            for (let i = 1; i <= 16; i++) {{
+            for (let i = 1; i <= 13; i++) {{
                 let curr = selector.replace("{{VAR}}", i).replace("{{OPTION}}", option);
                 let element = document.querySelector(curr);
                 if (element) {{
@@ -67,15 +64,9 @@ def autofiller3(id,password,option,msg,cmsg,teachers):
                 }}
             }}
 
-            // Set feedback messages
-            let instructorBox = document.querySelector("#ctl00_ContentPlaceHolder2_q20");
-            if (instructorBox) {{
-                instructorBox.value = InstructorMessage;
-            }}
-            let courseBox = document.querySelector("#ctl00_ContentPlaceHolder2_q21");
-            if (courseBox) {{
-                courseBox.value = CourseMessage;
-            }}
+            document.querySelector("#ctl00_ContentPlaceHolder2_q14").value = {strengths!r};
+            document.querySelector("#ctl00_ContentPlaceHolder2_q15").value = {improvements!r};
+            document.querySelector("#ctl00_ContentPlaceHolder2_q16").value = {future_course!r};
 
             // Save the evaluation
             let saveButton = document.querySelector("#ctl00_ContentPlaceHolder2_btnSave");
@@ -115,7 +106,7 @@ def autofiller3(id,password,option,msg,cmsg,teachers):
         # Navigate to form page and execute script multiple times
         for _ in range(teachers):  # Adjust the range for the desired number of executions
             driver.get(form_url)
-            execute_script(option, msg,cmsg)
+            execute_script(option, strengths, improvements, future_course)
             handle_alert()  # Handle any alert that may appear
             time.sleep(5)  # Add a delay between executions to prevent issues
 

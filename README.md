@@ -14,6 +14,10 @@ Session creation uses a capacity-aware Redis queue. Each worker admits at most `
 
 After login, the application reads the currently available teacher, course, and online-learning dropdowns and shows them before the user confirms a submission. Ratings are presented as A (Strongly Agree), B (Agree), C (Disagree), and D (Strongly Disagree).
 
+The Student Course questionnaire supports the current eight rating questions and its three required open-ended responses, each limited to 100 characters.
+
+The Teacher Evaluation supports the current thirteen rating questions and its three open-ended responses, each limited to 100 characters.
+
 The QEC account is separate from the Student Portal account. New users can register at <https://portals.au.edu.pk/QEC/Default.aspx>.
 
 ## Privacy model

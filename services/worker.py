@@ -31,13 +31,13 @@ FORM_CONFIG = {
     "teacher": {
         "url": f"{BASE_URL}/p10.aspx",
         "dropdown": "#ctl00_ContentPlaceHolder2_ddlTeacher",
-        "questions": 16,
+        "questions": 13,
         "prefix": "ctl00_ContentPlaceHolder2",
     },
     "course": {
         "url": f"{BASE_URL}/p1.aspx",
         "dropdown": "#ctl00_ContentPlaceHolder2_cmb_courses",
-        "questions": 12,
+        "questions": 8,
         "prefix": "ctl00_ContentPlaceHolder2",
     },
     "online": {
@@ -177,7 +177,10 @@ class AutomationWorker:
 
     async def fill_current_form(self, page: Page, config: dict[str, Any], payload: dict[str, Any]) -> bool:
         dropdown = page.locator(config["dropdown"])
-        if not await dropdown.count() or await dropdown.locator("option").count() <= 1:
+        if not await dropdown.count():
+            return False
+        pending_before = await dropdown.locator("option").count()
+        if pending_before <= 1:
             return False
         await dropdown.select_option(index=1)
         await page.wait_for_timeout(1200)
@@ -192,10 +195,41 @@ class AutomationWorker:
         course = page.locator(f"#{prefix}_q21")
         if await course.count() and payload["course_message"]:
             await course.fill(payload["course_message"])
+        if config is FORM_CONFIG["course"]:
+            course_responses = {
+                "q9": payload["course_worked_best"],
+                "q10": payload["course_improvements"],
+                "q11": payload["course_same_teacher"],
+            }
+            for field, value in course_responses.items():
+                response = page.locator(f"#{prefix}_{field}")
+                if not await response.count():
+                    raise RuntimeError(f"Required Student Course field {field} was not found.")
+                await response.fill(value[:100])
+        if config is FORM_CONFIG["teacher"]:
+            teacher_responses = {
+                "q14": payload["teacher_strengths"],
+                "q15": payload["teacher_improvements"],
+                "q16": payload["teacher_future_course"],
+            }
+            for field, value in teacher_responses.items():
+                response = page.locator(f"#{prefix}_{field}")
+                if not await response.count():
+                    raise RuntimeError(f"Required Teacher Evaluation field {field} was not found.")
+                await response.fill(value[:100])
         save = page.locator(f"#{prefix}_btnSave")
         page.once("dialog", lambda dialog: asyncio.create_task(dialog.accept()))
         await save.click()
         await page.wait_for_timeout(700)
+        current_dropdown = page.locator(config["dropdown"])
+        pending_after = await current_dropdown.locator("option").count() if await current_dropdown.count() else 0
+        if pending_after >= pending_before:
+            portal_error = page.locator(
+                "#ctl00_ContentPlaceHolder2_lblerror, #ctl00_ContentPlaceHolder2_lblError, "
+                "#ctl00_ContentPlaceHolder1_lblerror, #ctl00_ContentPlaceHolder1_lblError"
+            )
+            error_text = (await portal_error.first.inner_text()).strip() if await portal_error.count() else ""
+            raise RuntimeError(error_text or "The portal did not accept this form. Review the required responses.")
         return True
 
     async def evaluate_form(

@@ -3,13 +3,13 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.service import Service
-from selenium.common.exceptions import UnexpectedAlertPresentException, NoAlertPresentException , TimeoutException
+from selenium.common.exceptions import TimeoutException
 from webdriver_manager.chrome import ChromeDriverManager
 import time
 
 #made by https://github.com/milliyin
 
-def autofiller2(txt_regid,txt_password,option,InstructorMessage,courses):
+def autofiller2(txt_regid,txt_password,option,worked_best,improvements,same_teacher,courses):
     # Selenium setup
     service = Service(ChromeDriverManager().install())
     options = webdriver.ChromeOptions()
@@ -25,7 +25,7 @@ def autofiller2(txt_regid,txt_password,option,InstructorMessage,courses):
 
 
     # Function to execute script on the page
-    def execute_script(option, instructor_message):
+    def execute_script(option, worked_best, improvements, same_teacher):
         script = f"""
         function CourseEvaluation() {{
             let option = {option}; // A = 1, B = 2, C = 3, D = 4
@@ -45,12 +45,16 @@ def autofiller2(txt_regid,txt_password,option,InstructorMessage,courses):
             }}
 
             let selector = "#ctl00_ContentPlaceHolder2_q{{VAR}}_{{OPTION}}";
-            for (let i = 1; i <= 12; i++) {{
+            for (let i = 1; i <= 8; i++) {{
                 let curr = selector.replace("{{VAR}}", i).replace("{{OPTION}}", option);
                 let element = document.querySelector(curr);
                 if (element) {{
                     element.click(); // Ensure the element exists before clicking
                 }}
+
+                document.querySelector("#ctl00_ContentPlaceHolder2_q9").value = {worked_best!r};
+                document.querySelector("#ctl00_ContentPlaceHolder2_q10").value = {improvements!r};
+                document.querySelector("#ctl00_ContentPlaceHolder2_q11").value = {same_teacher!r};
             }}
 
             let saveButton = document.querySelector("#ctl00_ContentPlaceHolder2_btnSave");
@@ -90,7 +94,7 @@ def autofiller2(txt_regid,txt_password,option,InstructorMessage,courses):
         # Navigate to form page and execute script multiple times
         for _ in range(courses):  # Adjust the range for the desired number of executions
             driver.get(form_url)
-            execute_script(option, InstructorMessage)
+            execute_script(option, worked_best, improvements, same_teacher)
             handle_alert()  # Handle any alert that may appear
             time.sleep(5)  # Add a delay between executions to prevent issues
 

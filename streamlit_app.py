@@ -490,19 +490,59 @@ with st.form("evaluation"):
         format_func=lambda value: RATING_LABELS[value],
         horizontal=True,
     )
-    feedback_one, feedback_two = st.columns(2)
-    with feedback_one:
+    if "online" in forms:
         instructor_message = st.text_area(
-            "Instructor feedback",
+            "Online learning feedback",
             max_chars=1000,
-            placeholder="Optional feedback for instructors",
+            placeholder="Optional feedback about the online learning experience",
         )
-    with feedback_two:
-        course_message = st.text_area(
-            "Course feedback",
-            max_chars=1000,
-            placeholder="Optional feedback about courses",
+    else:
+        instructor_message = ""
+    course_message = ""
+    if "course" in forms:
+        st.markdown("#### Required Student Course feedback")
+        st.caption("The QEC portal now requires these three responses for every selected course (100 characters each).")
+        course_worked_best = st.text_area(
+            "What worked best in this course?",
+            max_chars=100,
+            placeholder="Example: Clear explanations and practical examples",
         )
+        course_improvements = st.text_area(
+            "What specific improvements would you suggest?",
+            max_chars=100,
+            placeholder="Example: More practical sessions and revision material",
+        )
+        course_same_teacher = st.text_area(
+            "Would you prefer to study with the same teacher next semester?",
+            max_chars=100,
+            placeholder="Example: Yes, the teaching style supported my learning",
+        )
+    else:
+        course_worked_best = ""
+        course_improvements = ""
+        course_same_teacher = ""
+    if "teacher" in forms:
+        st.markdown("#### Required Teacher Evaluation feedback")
+        st.caption("These three teacher responses are submitted with each pending teacher evaluation (100 characters each).")
+        teacher_strengths = st.text_area(
+            "What are the instructor's key strengths?",
+            max_chars=100,
+            placeholder="Example: Clear explanations and supportive teaching",
+        )
+        teacher_improvements = st.text_area(
+            "What one area of teaching can be improved?",
+            max_chars=100,
+            placeholder="Example: Add more practical examples and revision time",
+        )
+        teacher_future_course = st.text_area(
+            "Would you be interested in another course taught by this instructor?",
+            max_chars=100,
+            placeholder="Example: Yes, I would be interested in another course",
+        )
+    else:
+        teacher_strengths = ""
+        teacher_improvements = ""
+        teacher_future_course = ""
     st.warning("Review carefully. Starting automation submits the selected pending forms to the portal.")
     confirm = st.checkbox("I reviewed my choices and authorize these QEC submissions.")
     run = st.form_submit_button("Run QEC automation", type="primary", use_container_width=True)
@@ -512,6 +552,14 @@ if run:
         st.error("Select at least one available evaluation type.")
     elif not confirm:
         st.error("Confirm the submission before continuing.")
+    elif "course" in forms and not all(
+        value.strip() for value in (course_worked_best, course_improvements, course_same_teacher)
+    ):
+        st.error("Complete all three required Student Course feedback responses before continuing.")
+    elif "teacher" in forms and not all(
+        value.strip() for value in (teacher_strengths, teacher_improvements, teacher_future_course)
+    ):
+        st.error("Complete all three required Teacher Evaluation feedback responses before continuing.")
     else:
         st.subheader("Automation progress")
         progress_bar = st.progress(0, text="Preparing selected evaluations...")
@@ -528,6 +576,12 @@ if run:
             "option": option,
             "instructor_message": instructor_message,
             "course_message": course_message,
+            "course_worked_best": course_worked_best,
+            "course_improvements": course_improvements,
+            "course_same_teacher": course_same_teacher,
+            "teacher_strengths": teacher_strengths,
+            "teacher_improvements": teacher_improvements,
+            "teacher_future_course": teacher_future_course,
             "catalog": catalog,
             "confirm_submission": confirm,
         }
