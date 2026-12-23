@@ -64,6 +64,7 @@ class AutomationWorker:
         self.browser: Browser | None = None
         self.sessions: dict[str, BrowserSession] = {}
         self.capacity = int(os.getenv("WORKER_MAX_SESSIONS", "4"))
+        self.pending_creates = 0
 
     async def captcha(self, page: Page) -> str:
         image = page.locator("#ctl00_ContentPlaceHolder2_imgCaptcha")
@@ -101,6 +102,14 @@ class AutomationWorker:
             return {"ok": False, "error": "Queued request expired because the user left the page."}
         context = await self.browser.new_context(ignore_https_errors=False)
         page = await context.new_page()
+
+        async def skip_nonessential(route) -> None:
+            if route.request.resource_type in {"font", "media", "stylesheet"}:
+                await route.abort()
+            else:
+                await route.continue_()
+
+        await page.route("**/*", skip_nonessential)
         try:
             await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
             self.sessions[session_id] = BrowserSession(context=context, page=page)
@@ -110,6 +119,12 @@ class AutomationWorker:
         except Exception:
             await context.close()
             raise
+
+    async def process_new_session(self, raw: str) -> None:
+        try:
+            await self.process(raw)
+        finally:
+            self.pending_creates -= 1
 
     async def handle_captcha(self, session_id: str) -> dict[str, Any]:
         session = self.sessions[session_id]
@@ -348,16 +363,22 @@ class AutomationWorker:
                     await self.redis.zadd(WORKER_SET, {self.worker_id: time.time()})
                     await self.redis.set(
                         worker_state_key(self.worker_id),
-                        json.dumps({"active": len(self.sessions), "capacity": self.capacity}),
+                        json.dumps(
+                            {
+                                "active": len(self.sessions) + self.pending_creates,
+                                "capacity": self.capacity,
+                            }
+                        ),
                         ex=15,
                     )
                     queues = [worker_queue(self.worker_id)]
-                    if len(self.sessions) < self.capacity:
+                    if len(self.sessions) + self.pending_creates < self.capacity:
                         queues.append(NEW_SESSION_QUEUE)
                     item = await self.redis.blpop(queues, timeout=5)
                     if item:
                         if item[0] == NEW_SESSION_QUEUE:
-                            await self.process(item[1])
+                            self.pending_creates += 1
+                            asyncio.create_task(self.process_new_session(item[1]))
                         else:
                             asyncio.create_task(self.process(item[1]))
             finally:

@@ -198,7 +198,7 @@ def render_queue_wait(session_id: str) -> None:
     position = bootstrap.get("position", 0)
     elapsed = int(time.monotonic() - st.session_state.get("queue_started_at", time.monotonic()))
     if bootstrap["status"] == "starting":
-        st.info("Your browser slot is being prepared now...")
+        st.info("Your browser slot is being prepared now. The university portal can take 10-30 seconds to respond.")
     else:
         st.info(f"You are in the queue at position **{position}**. Keep this page open.")
 
