@@ -133,11 +133,12 @@ st.markdown(
     </style>
     <div class="hero">
       <h1>Air University QEC Automation</h1>
-      <p>A faster way to review and complete your pending QEC evaluations.</p>
+      <p>Finish pending QEC evaluations quickly, securely, and without the repetitive work.</p>
     </div>
     <div class="privacy-card">
-      <strong>Private by design:</strong> no database is used. Credentials exist only during
-      this temporary browser session and are cleared when it closes.
+      <strong>Free and private by design:</strong> there is no user database, no saved password,
+      and no stored evaluation data. Your details exist only inside a temporary browser session
+      and disappear when it closes.
     </div>
     """,
     unsafe_allow_html=True,
@@ -193,6 +194,15 @@ def close_session() -> None:
             pass
     for key in ("qec_session_id", "captcha", "authenticated", "catalog", "queue_started_at"):
         st.session_state.pop(key, None)
+
+
+def start_secure_session() -> None:
+    result = api("POST", "/sessions")
+    st.session_state.qec_session_id = result["session_id"]
+    st.session_state.queue_started_at = time.monotonic()
+    st.session_state.pop("captcha", None)
+    st.session_state.pop("authenticated", None)
+    st.session_state.pop("catalog", None)
 
 
 def render_catalog(items: list[str], empty_message: str) -> None:
@@ -275,13 +285,17 @@ if completion := st.session_state.get("completion_result"):
         column.metric(FORM_LABELS[form], count, "Completed")
 
     st.info(
-        "Completed evaluation types are not shown again in this session. "
-        "Start a new session to rescan the portal for anything still pending."
+        "The secure browser was destroyed after completion. Checking again starts a fresh private "
+        "scan and asks you to sign in again; completed forms will no longer appear on the portal."
     )
-    if st.button("Check remaining evaluations", type="primary", use_container_width=True):
-        st.session_state.pop("completion_result", None)
-        st.session_state.pop("celebrated", None)
-        st.rerun()
+    if st.button("Scan for remaining evaluations", type="primary", use_container_width=True):
+        try:
+            st.session_state.pop("completion_result", None)
+            st.session_state.pop("celebrated", None)
+            start_secure_session()
+            st.rerun()
+        except RuntimeError as exc:
+            st.error(str(exc))
     st.markdown(CREATOR_FOOTER, unsafe_allow_html=True)
     st.stop()
 
@@ -291,23 +305,33 @@ if "qec_session_id" not in st.session_state:
     render_service_status()
     st.markdown(
         """
+        <div style="text-align:center;margin:.5rem auto 1.1rem;max-width:720px;">
+          <h2 style="color:#143b6b;margin-bottom:.35rem;">Welcome. Get your QEC done without the headache.</h2>
+          <p style="color:#687994;margin:0;line-height:1.6;">
+            Sign in, review what is pending, choose your response, and let the secure browser handle
+            the repetitive clicks. It is fast, free to use, and built for Air University students.
+          </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        """
         <div class="feature-grid">
-          <div class="feature-card"><strong>Quick setup</strong><span>Connect, sign in, review, and run. No installation needed.</span></div>
-          <div class="feature-card"><strong>You stay in control</strong><span>See every pending teacher and subject before anything is submitted.</span></div>
-          <div class="feature-card"><strong>Nothing stored</strong><span>Your temporary browser is destroyed as soon as the run finishes.</span></div>
+          <div class="feature-card"><strong>Save your time</strong><span>Complete repetitive QEC clicks in a guided flow instead of opening every form yourself.</span></div>
+          <div class="feature-card"><strong>Fast and free</strong><span>No installation and no payment. Connect, review, and finish from your browser.</span></div>
+          <div class="feature-card"><strong>Absolutely no database</strong><span>No account details, passwords, or answers are saved. The temporary browser is destroyed after use.</span></div>
         </div>
         """,
         unsafe_allow_html=True,
     )
     left, center, right = st.columns([1, 1.45, 1])
     with center:
-        st.subheader("Start your evaluation")
-        st.write("An isolated browser will connect securely to the QEC portal.")
-        if st.button("Start secure session", type="primary", use_container_width=True):
+        st.subheader("Ready to save time?")
+        st.write("Start a private browser session and finish your pending QEC forms.")
+        if st.button("Start QEC now - it is free", type="primary", use_container_width=True):
             try:
-                result = api("POST", "/sessions")
-                st.session_state.qec_session_id = result["session_id"]
-                st.session_state.queue_started_at = time.monotonic()
+                start_secure_session()
                 st.rerun()
             except RuntimeError as exc:
                 st.error(str(exc))
