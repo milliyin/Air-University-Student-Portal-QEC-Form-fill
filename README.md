@@ -25,7 +25,7 @@ The QEC account is separate from the Student Portal account. New users can regis
 - HTTPS must be configured at the deployment proxy.
 - Passwords are sent only in a short-lived Redis command consumed by the assigned worker.
 - Redis snapshots and append-only persistence are disabled.
-- Browser contexts expire after 10 minutes and are closed after completion.
+- Open pages renew their isolated browser slot every 10 seconds; a closed tab releases its slot after about 45 seconds, and completed runs close immediately.
 - Do not enable request-body logging at the proxy or hosting provider.
 
 This architecture does not mean credentials stay on the user's device; they temporarily pass through the host's server memory.

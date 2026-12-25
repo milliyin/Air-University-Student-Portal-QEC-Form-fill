@@ -327,6 +327,14 @@ def render_journey(active_step: int) -> None:
     st.markdown(f'<div class="journey">{"".join(steps)}</div>', unsafe_allow_html=True)
 
 
+@st.fragment(run_every=10)
+def keep_session_alive(session_id: str) -> None:
+    try:
+        api("POST", f"/sessions/{session_id}/heartbeat")
+    except RuntimeError:
+        st.session_state.session_expired = True
+
+
 @st.fragment(run_every=1.2)
 def render_queue_wait(session_id: str) -> None:
     try:
@@ -442,6 +450,7 @@ if "captcha" not in st.session_state:
     st.stop()
 
 if not st.session_state.get("authenticated"):
+    keep_session_alive(session_id)
     render_journey(2)
     render_service_status()
     st.subheader("Sign in to the QEC portal")
@@ -533,6 +542,7 @@ if not st.session_state.get("authenticated"):
     st.stop()
 
 catalog = st.session_state.get("catalog", {"teachers": [], "courses": [], "online_courses": []})
+keep_session_alive(session_id)
 render_journey(3)
 render_service_status()
 st.success("Signed in successfully. Pending portal information is shown below.")

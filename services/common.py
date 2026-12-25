@@ -7,6 +7,7 @@ from redis.asyncio import Redis
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", "600"))
+ACTIVE_SESSION_IDLE_SECONDS = int(os.getenv("ACTIVE_SESSION_IDLE_SECONDS", "45"))
 COMMAND_TIMEOUT_SECONDS = int(os.getenv("COMMAND_TIMEOUT_SECONDS", "600"))
 QUEUE_HEARTBEAT_SECONDS = int(os.getenv("QUEUE_HEARTBEAT_SECONDS", "15"))
 NEW_SESSION_QUEUE = "qec:workers:new"

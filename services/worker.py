@@ -12,6 +12,7 @@ from playwright.async_api import Browser, BrowserContext, Error as PlaywrightErr
 from redis.asyncio import Redis
 
 from services.common import (
+    ACTIVE_SESSION_IDLE_SECONDS,
     NEW_SESSION_QUEUE,
     QUEUE_HEARTBEAT_SECONDS,
     SESSION_TTL_SECONDS,
@@ -55,6 +56,7 @@ class BrowserSession:
     page: Page
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     expiry_task: asyncio.Task | None = None
+    busy: bool = False
 
 
 class AutomationWorker:
@@ -72,11 +74,13 @@ class AutomationWorker:
         return base64.b64encode(await image.screenshot(type="png")).decode("ascii")
 
     async def expire_later(self, session_id: str) -> None:
-        await asyncio.sleep(SESSION_TTL_SECONDS)
+        await asyncio.sleep(ACTIVE_SESSION_IDLE_SECONDS)
         await self.close_session(session_id)
 
     def reset_expiry(self, session_id: str) -> None:
         session = self.sessions[session_id]
+        if session.busy:
+            return
         if session.expiry_task:
             session.expiry_task.cancel()
         session.expiry_task = asyncio.create_task(self.expire_later(session_id))
@@ -89,6 +93,7 @@ class AutomationWorker:
         if session.expiry_task and session.expiry_task is not current:
             session.expiry_task.cancel()
         await session.context.close()
+        await self.redis.delete(owner_key(session_id))
 
     async def publish_progress(self, session_id: str, progress: dict[str, Any]) -> None:
         await self.redis.set(progress_key(session_id), json.dumps(progress), ex=SESSION_TTL_SECONDS)
@@ -287,6 +292,7 @@ class AutomationWorker:
 
     async def handle_evaluate(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         session = self.sessions[session_id]
+        session.busy = True
         if session.expiry_task:
             session.expiry_task.cancel()
             session.expiry_task = None
@@ -381,6 +387,9 @@ class AutomationWorker:
         async with session.lock:
             if action == "captcha":
                 return await self.handle_captcha(session_id)
+            if action == "heartbeat":
+                self.reset_expiry(session_id)
+                return {"ok": True, "expires_in": ACTIVE_SESSION_IDLE_SECONDS}
             if action == "login":
                 return await self.handle_login(session_id, command["payload"])
             if action == "catalog":

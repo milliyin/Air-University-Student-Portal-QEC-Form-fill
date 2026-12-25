@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from services.common import (
+    ACTIVE_SESSION_IDLE_SECONDS,
     NEW_SESSION_QUEUE,
     QUEUE_HEARTBEAT_SECONDS,
     SESSION_TTL_SECONDS,
@@ -153,6 +154,13 @@ async def bootstrap_status(session_id: str) -> dict:
 @app.post("/sessions/{session_id}/captcha")
 async def refresh_captcha(session_id: str) -> dict:
     return await dispatch(session_id, "captcha")
+
+
+@app.post("/sessions/{session_id}/heartbeat")
+async def session_heartbeat(session_id: str) -> dict:
+    result = await dispatch(session_id, "heartbeat")
+    await get_redis().expire(owner_key(session_id), ACTIVE_SESSION_IDLE_SECONDS + 15)
+    return result
 
 
 @app.post("/sessions/{session_id}/login")
