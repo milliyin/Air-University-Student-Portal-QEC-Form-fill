@@ -134,6 +134,9 @@ async def service_status() -> dict:
     capacity = sum(item.get("capacity", 0) for item in worker_states)
     active = sum(item.get("active", 0) for item in worker_states)
     queued = await redis.llen(NEW_SESSION_QUEUE)
+    connected = 0
+    async for _ in redis.scan_iter(match="qec:session:*:connection"):
+        connected += 1
     return {
         "status": "operational" if workers > 0 else "degraded",
         "api": "online",
@@ -143,6 +146,7 @@ async def service_status() -> dict:
         "capacity": capacity,
         "available_slots": max(0, capacity - active),
         "queued": queued,
+        "connected_pages": connected,
     }
 
 

@@ -18,6 +18,7 @@ from services.common import (
     SESSION_TTL_SECONDS,
     WORKER_SET,
     bootstrap_key,
+    connection_key,
     owner_key,
     redis_client,
     progress_key,
@@ -57,6 +58,7 @@ class BrowserSession:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     busy: bool = False
     last_seen: float = field(default_factory=time.monotonic)
+    lease_grace_until: float = field(default_factory=lambda: time.monotonic() + 20)
 
 
 class AutomationWorker:
@@ -79,11 +81,16 @@ class AutomationWorker:
 
     async def expire_idle_sessions(self) -> None:
         now = time.monotonic()
-        expired = [
-            session_id
-            for session_id, session in self.sessions.items()
-            if not session.busy and now - session.last_seen >= ACTIVE_SESSION_IDLE_SECONDS
-        ]
+        expired = []
+        for session_id, session in self.sessions.items():
+            if session.busy:
+                continue
+            has_socket_lease = await self.redis.exists(connection_key(session_id))
+            if not has_socket_lease and now >= session.lease_grace_until:
+                expired.append(session_id)
+                continue
+            if now - session.last_seen >= ACTIVE_SESSION_IDLE_SECONDS:
+                expired.append(session_id)
         for session_id in expired:
             await self.close_session(session_id)
 

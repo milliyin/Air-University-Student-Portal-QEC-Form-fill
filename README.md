@@ -26,6 +26,7 @@ The QEC account is separate from the Student Portal account. New users can regis
 - Passwords are sent only in a short-lived Redis command consumed by the assigned worker.
 - Redis snapshots and append-only persistence are disabled.
 - Each tab owns a dedicated FastAPI WebSocket. Normal tab closes release queued or active slots after a three-second reconnect grace; 10-second ping/pong messages and a 25-second socket timeout handle suspended phones and lost networks. The worker's 45-second sweeper remains a final fallback.
+- Workers also require a live Redis WebSocket lease for every non-busy context. Missing leases close contexts after a 20-second startup grace, independently of Streamlit polling or browser lifecycle behavior.
 - Do not enable request-body logging at the proxy or hosting provider.
 
 This architecture does not mean credentials stay on the user's device; they temporarily pass through the host's server memory.

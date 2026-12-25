@@ -270,6 +270,7 @@ def render_service_status() -> None:
         st.success(
             f"Server online | {status.get('active_sessions', 0)}/{status.get('capacity', 0)} "
             f"browser slots active | {status.get('queued', 0)} waiting | "
+            f"{status.get('connected_pages', 0)} connected | "
             f"{workers} worker{'s' if workers != 1 else ''}"
         )
     else:
