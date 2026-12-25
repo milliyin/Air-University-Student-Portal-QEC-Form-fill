@@ -333,35 +333,26 @@ def render_session_socket(session_id: str) -> None:
     components.html(
         f"""
         <script>
-        const host = window.parent;
         const sessionId = {json.dumps(session_id)};
         const socketPath = {json.dumps(socket_path)};
+        const pageUrl = new URL(document.referrer);
+        const protocol = pageUrl.protocol === "https:" ? "wss:" : "ws:";
+        const socket = new WebSocket(`${{protocol}}//${{pageUrl.host}}${{socketPath}}`);
+        let pingTimer = null;
 
-        if (host.__qecSocketSession !== sessionId ||
-            !host.__qecSocket || host.__qecSocket.readyState > WebSocket.OPEN) {{
-            if (host.__qecSocket) host.__qecSocket.close(1000, "session changed");
-            if (host.__qecSocketTimer) host.clearInterval(host.__qecSocketTimer);
-
-            const protocol = host.location.protocol === "https:" ? "wss:" : "ws:";
-            const socket = new host.WebSocket(`${{protocol}}//${{host.location.host}}${{socketPath}}`);
-            host.__qecSocket = socket;
-            host.__qecSocketSession = sessionId;
-
-            socket.addEventListener("open", () => {{
-                socket.send("ping");
-                host.__qecSocketTimer = host.setInterval(() => {{
-                    if (socket.readyState === WebSocket.OPEN) socket.send("ping");
-                }}, 10000);
-            }});
-            socket.addEventListener("close", () => host.clearInterval(host.__qecSocketTimer));
-        }}
-
-        if (!host.__qecSocketCloseInstalled) {{
-            host.__qecSocketCloseInstalled = true;
-            host.addEventListener("pagehide", () => {{
-                if (host.__qecSocket) host.__qecSocket.close(1000, "page closed");
-            }});
-        }}
+        socket.addEventListener("open", () => {{
+            socket.send("ping");
+            pingTimer = window.setInterval(() => {{
+                if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+            }}, 10000);
+        }});
+        socket.addEventListener("close", () => {{
+            if (pingTimer) window.clearInterval(pingTimer);
+        }});
+        window.addEventListener("pagehide", () => {{
+            if (pingTimer) window.clearInterval(pingTimer);
+            if (socket.readyState < WebSocket.CLOSING) socket.close(1000, "page closed");
+        }});
         </script>
         """,
         height=0,
