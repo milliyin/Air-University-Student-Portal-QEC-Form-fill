@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +53,7 @@ st.markdown(
     """
     <style>
     .stApp { background: linear-gradient(135deg, #f6f9ff 0%, #eef3fb 100%); }
+    [data-stale="true"] { opacity: 1 !important; }
     .block-container { max-width: 1080px; padding-top: 2rem; padding-bottom: 3rem; }
     .hero {
         padding: 2rem 2.2rem; border-radius: 22px; color: white;
@@ -124,11 +126,20 @@ st.markdown(
     }
     div[data-testid="stForm"] { background: white; border-radius: 18px; padding: 1rem; }
     div[data-testid="stMetric"] { background: white; border: 1px solid #dce6f3; padding: .7rem; border-radius: 14px; }
+    div[data-testid="stImage"] img { max-width: 100%; height: auto; }
     @media (max-width: 700px) {
+        .block-container { padding: .8rem .75rem 2rem; }
+        .hero { padding: 1.25rem; border-radius: 16px; margin-bottom: .8rem; }
         .rating-guide { grid-template-columns: repeat(2, 1fr); }
         .feature-grid { grid-template-columns: 1fr; }
         .journey { grid-template-columns: repeat(2, 1fr); }
         .hero h1 { font-size: 1.75rem; }
+        .hero p { font-size: .94rem; }
+        .privacy-card { padding: .85rem; font-size: .9rem; }
+        div[data-testid="stForm"] { padding: .45rem; border-radius: 14px; }
+        div[data-testid="stMetric"] { padding: .45rem; }
+        .catalog-grid { grid-template-columns: 1fr; }
+        button { min-height: 44px; }
     }
     </style>
     <div class="hero">
@@ -192,7 +203,14 @@ def close_session() -> None:
             api("DELETE", f"/sessions/{session_id}")
         except RuntimeError:
             pass
-    for key in ("qec_session_id", "captcha", "authenticated", "catalog", "queue_started_at"):
+    for key in (
+        "qec_session_id",
+        "captcha",
+        "authenticated",
+        "catalog",
+        "queue_started_at",
+        "login_lockout_until",
+    ):
         st.session_state.pop(key, None)
 
 
@@ -357,6 +375,14 @@ if not st.session_state.get("authenticated"):
         "Your **QEC account is separate from the Student Portal account**. "
         "If you have not created a QEC account, [create one here](https://portals.au.edu.pk/QEC/Default.aspx)."
     )
+    lockout_until = st.session_state.get("login_lockout_until", 0.0)
+    lockout_remaining = max(0, int(lockout_until - time.time()))
+    if lockout_remaining:
+        minutes, seconds = divmod(lockout_remaining, 60)
+        st.warning(
+            f"The QEC portal temporarily locked this account after repeated failed attempts. "
+            f"Wait about {minutes}m {seconds}s before trying again. Do not keep refreshing or retrying."
+        )
     login_column, captcha_column = st.columns([1.25, 1], gap="large")
     with captcha_column:
         st.markdown("#### Security code")
@@ -374,7 +400,12 @@ if not st.session_state.get("authenticated"):
             registration_id = st.text_input("AU Registration ID", max_chars=7, placeholder="Enter registration number")
             password = st.text_input("Password", type="password", placeholder="Enter portal password")
             captcha = st.text_input("Security code", max_chars=6, placeholder="Enter 6 characters")
-            submitted = st.form_submit_button("Sign in securely", type="primary", use_container_width=True)
+            submitted = st.form_submit_button(
+                "Sign in securely",
+                type="primary",
+                use_container_width=True,
+                disabled=lockout_remaining > 0,
+            )
         if submitted:
             validation_error = None
             if not registration_id or not password or not captcha:
@@ -405,8 +436,21 @@ if not st.session_state.get("authenticated"):
                     except RuntimeError as exc:
                         st.error(str(exc))
         if login_error := st.session_state.pop("login_error", None):
-            st.error(login_error)
-            st.caption("A new security code has been generated. Enter the new code before trying again.")
+            lockout_match = re.search(
+                r"locked for\s+(\d+)\s+minute\(s\)\s+and\s+(\d+)\s+second",
+                login_error,
+                re.IGNORECASE,
+            )
+            if lockout_match:
+                lockout_seconds = int(lockout_match.group(1)) * 60 + int(lockout_match.group(2))
+                st.session_state.login_lockout_until = time.time() + lockout_seconds
+                st.warning(login_error)
+                st.caption("Wait for the portal cooldown to finish. Repeated attempts can extend the lockout.")
+                time.sleep(0.2)
+                st.rerun()
+            else:
+                st.error(login_error)
+                st.caption("A new security code has been generated. Enter the new code before trying again.")
     if st.button("Cancel and clear session"):
         close_session()
         st.rerun()
