@@ -9,5 +9,6 @@ COPY requirements.txt requirements-backend.txt ./
 RUN pip install --no-cache-dir -r requirements-backend.txt
 COPY services ./services
 COPY streamlit_app.py .
+COPY .streamlit ./.streamlit
 
 CMD ["python", "-m", "services.worker"]

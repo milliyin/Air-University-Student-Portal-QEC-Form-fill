@@ -113,8 +113,17 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .stApp { background: linear-gradient(135deg, #f6f9ff 0%, #eef3fb 100%); }
-    [data-stale="true"] { opacity: 1 !important; }
+    html, body, .stApp { color-scheme: light !important; }
+    .stApp {
+        color: #10233f !important;
+        background: linear-gradient(135deg, #f6f9ff 0%, #eef3fb 100%);
+    }
+    [data-testid="stHeader"] { background: transparent; height: 0; }
+    [data-testid="stToolbar"] { display: none; }
+    [data-stale="true"], [data-stale="true"] * { opacity: 1 !important; }
+    .stApp p, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+    .stApp [data-testid="stMarkdownContainer"] { color: #10233f; }
+    .stApp [data-testid="stAlert"] p { color: inherit !important; }
     .block-container { max-width: 1080px; padding-top: 2rem; padding-bottom: 3rem; }
     .hero {
         padding: 2rem 2.2rem; border-radius: 22px; color: white;
@@ -189,7 +198,13 @@ st.markdown(
     div[data-testid="stMetric"] { background: white; border: 1px solid #dce6f3; padding: .7rem; border-radius: 14px; }
     div[data-testid="stImage"] img { max-width: 100%; height: auto; }
     @media (max-width: 700px) {
-        .block-container { padding: .8rem .75rem 2rem; }
+        .block-container { padding: .65rem .75rem 2rem; }
+        [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: .75rem !important; }
+        [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+            flex: 1 1 100% !important;
+            width: 100% !important;
+            min-width: 100% !important;
+        }
         .hero { padding: 1.25rem; border-radius: 16px; margin-bottom: .8rem; }
         .rating-guide { grid-template-columns: repeat(2, 1fr); }
         .feature-grid { grid-template-columns: 1fr; }
@@ -201,6 +216,9 @@ st.markdown(
         div[data-testid="stMetric"] { padding: .45rem; }
         .catalog-grid { grid-template-columns: 1fr; }
         button { min-height: 44px; }
+        input, textarea { font-size: 16px !important; }
+        [data-testid="stAlert"] { padding: .8rem !important; }
+        [data-testid="stAlert"] p { font-size: .9rem !important; line-height: 1.45 !important; }
     }
     </style>
     <div class="hero">
