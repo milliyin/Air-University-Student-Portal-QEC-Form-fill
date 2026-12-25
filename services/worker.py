@@ -55,8 +55,8 @@ class BrowserSession:
     context: BrowserContext
     page: Page
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    expiry_task: asyncio.Task | None = None
     busy: bool = False
+    last_seen: float = field(default_factory=time.monotonic)
 
 
 class AutomationWorker:
@@ -73,25 +73,24 @@ class AutomationWorker:
         await image.wait_for(state="visible", timeout=15_000)
         return base64.b64encode(await image.screenshot(type="png")).decode("ascii")
 
-    async def expire_later(self, session_id: str) -> None:
-        await asyncio.sleep(ACTIVE_SESSION_IDLE_SECONDS)
-        await self.close_session(session_id)
-
-    def reset_expiry(self, session_id: str) -> None:
+    def touch_session(self, session_id: str) -> None:
         session = self.sessions[session_id]
-        if session.busy:
-            return
-        if session.expiry_task:
-            session.expiry_task.cancel()
-        session.expiry_task = asyncio.create_task(self.expire_later(session_id))
+        session.last_seen = time.monotonic()
+
+    async def expire_idle_sessions(self) -> None:
+        now = time.monotonic()
+        expired = [
+            session_id
+            for session_id, session in self.sessions.items()
+            if not session.busy and now - session.last_seen >= ACTIVE_SESSION_IDLE_SECONDS
+        ]
+        for session_id in expired:
+            await self.close_session(session_id)
 
     async def close_session(self, session_id: str) -> None:
         session = self.sessions.pop(session_id, None)
         if session is None:
             return
-        current = asyncio.current_task()
-        if session.expiry_task and session.expiry_task is not current:
-            session.expiry_task.cancel()
         await session.context.close()
         await self.redis.delete(owner_key(session_id))
 
@@ -119,7 +118,6 @@ class AutomationWorker:
             await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
             self.sessions[session_id] = BrowserSession(context=context, page=page)
             await self.redis.set(owner_key(session_id), self.worker_id, ex=SESSION_TTL_SECONDS)
-            self.reset_expiry(session_id)
             return {"ok": True, "worker_id": self.worker_id, "captcha": await self.captcha(page)}
         except Exception:
             await context.close()
@@ -135,7 +133,7 @@ class AutomationWorker:
         session = self.sessions[session_id]
         await session.page.evaluate("refreshLoginCaptcha()")
         await session.page.wait_for_timeout(500)
-        self.reset_expiry(session_id)
+        self.touch_session(session_id)
         return {"ok": True, "captcha": await self.captcha(session.page)}
 
     async def handle_login(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -146,7 +144,7 @@ class AutomationWorker:
         await page.locator("#ctl00_ContentPlaceHolder2_txtCaptcha").fill(payload["captcha"].upper())
         await page.locator("#ctl00_ContentPlaceHolder2_btnAccountlogin").click()
         await page.wait_for_load_state("domcontentloaded")
-        self.reset_expiry(session_id)
+        self.touch_session(session_id)
         if await page.locator("#ctl00_ContentPlaceHolder2_txtCaptcha").count():
             error = (await page.locator("#ctl00_ContentPlaceHolder2_lblError").inner_text()).strip()
             await page.evaluate("refreshLoginCaptcha()")
@@ -177,7 +175,7 @@ class AutomationWorker:
             "courses": await self.available_options(session.page, "course"),
             "online_courses": await self.available_options(session.page, "online"),
         }
-        self.reset_expiry(session_id)
+        self.touch_session(session_id)
         return {"ok": True, "catalog": catalog}
 
     async def fill_current_form(self, page: Page, config: dict[str, Any], payload: dict[str, Any]) -> bool:
@@ -293,9 +291,6 @@ class AutomationWorker:
     async def handle_evaluate(self, session_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         session = self.sessions[session_id]
         session.busy = True
-        if session.expiry_task:
-            session.expiry_task.cancel()
-            session.expiry_task = None
         results: dict[str, int] = {}
         catalog = payload.get("catalog", {})
         expected_by_form = {
@@ -388,7 +383,7 @@ class AutomationWorker:
             if action == "captcha":
                 return await self.handle_captcha(session_id)
             if action == "heartbeat":
-                self.reset_expiry(session_id)
+                self.touch_session(session_id)
                 return {"ok": True, "expires_in": ACTIVE_SESSION_IDLE_SECONDS}
             if action == "login":
                 return await self.handle_login(session_id, command["payload"])
@@ -418,6 +413,7 @@ class AutomationWorker:
             self.browser = await playwright.chromium.launch(headless=True)
             try:
                 while True:
+                    await self.expire_idle_sessions()
                     await self.redis.zadd(WORKER_SET, {self.worker_id: time.time()})
                     await self.redis.set(
                         worker_state_key(self.worker_id),
