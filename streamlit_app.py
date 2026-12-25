@@ -335,7 +335,11 @@ def render_session_socket(session_id: str) -> None:
         <script>
         const sessionId = {json.dumps(session_id)};
         const socketPath = {json.dumps(socket_path)};
-        const pageUrl = new URL(document.referrer);
+        const fallbackOrigin = {json.dumps(SITE_URL)};
+        const parentOrigin = window.location.ancestorOrigins && window.location.ancestorOrigins.length
+            ? window.location.ancestorOrigins[0]
+            : fallbackOrigin;
+        const pageUrl = new URL(document.referrer || parentOrigin || fallbackOrigin);
         const protocol = pageUrl.protocol === "https:" ? "wss:" : "ws:";
         const socket = new WebSocket(`${{protocol}}//${{pageUrl.host}}${{socketPath}}`);
         let pingTimer = null;

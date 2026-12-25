@@ -72,7 +72,7 @@ class AutomationWorker:
 
     async def captcha(self, page: Page) -> str:
         image = page.locator("#ctl00_ContentPlaceHolder2_imgCaptcha")
-        await image.wait_for(state="visible", timeout=15_000)
+        await image.wait_for(state="visible", timeout=30_000)
         return base64.b64encode(await image.screenshot(type="png")).decode("ascii")
 
     def touch_session(self, session_id: str) -> None:
@@ -122,10 +122,24 @@ class AutomationWorker:
 
         await page.route("**/*", skip_nonessential)
         try:
-            await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+            for attempt in range(2):
+                await page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=45_000)
+                image = page.locator("#ctl00_ContentPlaceHolder2_imgCaptcha")
+                if await image.count():
+                    break
+                if attempt == 0:
+                    await page.wait_for_timeout(1_000)
+            else:
+                title = (await page.title()).strip()
+                raise RuntimeError(
+                    f"The university login page did not provide a CAPTCHA ({title or page.url}). "
+                    "Please try again shortly."
+                )
+
+            captcha = await self.captcha(page)
             self.sessions[session_id] = BrowserSession(context=context, page=page)
             await self.redis.set(owner_key(session_id), self.worker_id, ex=SESSION_TTL_SECONDS)
-            return {"ok": True, "worker_id": self.worker_id, "captcha": await self.captcha(page)}
+            return {"ok": True, "worker_id": self.worker_id, "captcha": captcha}
         except Exception:
             await context.close()
             raise
