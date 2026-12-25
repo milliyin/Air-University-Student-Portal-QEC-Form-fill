@@ -141,8 +141,6 @@ async def bootstrap_status(session_id: str) -> dict:
         return {"status": "ready", "captcha": result["captcha"], "position": 0}
     if bootstrap.get("status") == "ready":
         return {"status": "ready", "captcha": bootstrap["captcha"], "position": 0}
-    await redis.hset(bootstrap_key(session_id), "last_seen", str(time.time()))
-    await redis.expire(bootstrap_key(session_id), SESSION_TTL_SECONDS)
     position = await redis.lpos(NEW_SESSION_QUEUE, bootstrap["command"])
     return {
         "status": "queued" if position is not None else "starting",
@@ -158,9 +156,19 @@ async def refresh_captcha(session_id: str) -> dict:
 
 @app.post("/sessions/{session_id}/heartbeat")
 async def session_heartbeat(session_id: str) -> dict:
-    result = await dispatch(session_id, "heartbeat")
-    await get_redis().expire(owner_key(session_id), ACTIVE_SESSION_IDLE_SECONDS + 15)
-    return result
+    redis = get_redis()
+    owner = await redis.get(owner_key(session_id))
+    if owner is not None:
+        result = await dispatch(session_id, "heartbeat")
+        await redis.expire(owner_key(session_id), ACTIVE_SESSION_IDLE_SECONDS + 15)
+        return {"status": "active", **result}
+
+    bootstrap = await redis.hgetall(bootstrap_key(session_id))
+    if not bootstrap:
+        raise HTTPException(status_code=404, detail="Session expired. Start again.")
+    await redis.hset(bootstrap_key(session_id), "last_seen", str(time.time()))
+    await redis.expire(bootstrap_key(session_id), SESSION_TTL_SECONDS)
+    return {"status": "queued", "ok": True}
 
 
 @app.post("/sessions/{session_id}/login")

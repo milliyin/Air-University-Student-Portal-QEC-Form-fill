@@ -327,12 +327,25 @@ def render_journey(active_step: int) -> None:
     st.markdown(f'<div class="journey">{"".join(steps)}</div>', unsafe_allow_html=True)
 
 
-@st.fragment(run_every=10)
-def keep_session_alive(session_id: str) -> None:
-    try:
-        api("POST", f"/sessions/{session_id}/heartbeat")
-    except RuntimeError:
-        st.session_state.session_expired = True
+def render_browser_heartbeat(session_id: str) -> None:
+    heartbeat_path = f"/qec-api/sessions/{session_id}/heartbeat"
+    components.html(
+        f"""
+        <script>
+        const sendHeartbeat = () => window.parent.fetch({json.dumps(heartbeat_path)}, {{
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            keepalive: true
+        }}).catch(() => {{}});
+        sendHeartbeat();
+        const heartbeatTimer = window.setInterval(sendHeartbeat, 10000);
+        window.addEventListener("pagehide", () => window.clearInterval(heartbeatTimer));
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
 
 
 @st.fragment(run_every=1.2)
@@ -440,6 +453,7 @@ if "qec_session_id" not in st.session_state:
     st.stop()
 
 session_id = st.session_state.qec_session_id
+render_browser_heartbeat(session_id)
 
 if "captcha" not in st.session_state:
     render_journey(1)
@@ -450,7 +464,6 @@ if "captcha" not in st.session_state:
     st.stop()
 
 if not st.session_state.get("authenticated"):
-    keep_session_alive(session_id)
     render_journey(2)
     render_service_status()
     st.subheader("Sign in to the QEC portal")
@@ -542,7 +555,6 @@ if not st.session_state.get("authenticated"):
     st.stop()
 
 catalog = st.session_state.get("catalog", {"teachers": [], "courses": [], "online_courses": []})
-keep_session_alive(session_id)
 render_journey(3)
 render_service_status()
 st.success("Signed in successfully. Pending portal information is shown below.")
