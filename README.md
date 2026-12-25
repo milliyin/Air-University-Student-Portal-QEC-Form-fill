@@ -25,7 +25,7 @@ The QEC account is separate from the Student Portal account. New users can regis
 - HTTPS must be configured at the deployment proxy.
 - Passwords are sent only in a short-lived Redis command consumed by the assigned worker.
 - Redis snapshots and append-only persistence are disabled.
-- A browser-side heartbeat renews isolated slots every 10 seconds. Each worker independently sweeps contexts whose heartbeat timestamp is older than 45 seconds, so Streamlit polling cannot keep closed tabs alive. Completed runs close immediately.
+- Each tab owns a dedicated FastAPI WebSocket. Normal tab closes release queued or active slots after a three-second reconnect grace; 10-second ping/pong messages and a 25-second socket timeout handle suspended phones and lost networks. The worker's 45-second sweeper remains a final fallback.
 - Do not enable request-body logging at the proxy or hosting provider.
 
 This architecture does not mean credentials stay on the user's device; they temporarily pass through the host's server memory.

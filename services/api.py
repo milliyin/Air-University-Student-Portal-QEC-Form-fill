@@ -1,10 +1,11 @@
+import asyncio
 import json
 import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
@@ -15,6 +16,7 @@ from services.common import (
     SESSION_TTL_SECONDS,
     WORKER_SET,
     bootstrap_key,
+    connection_key,
     owner_key,
     progress_key,
     redis_client,
@@ -72,6 +74,45 @@ async def dispatch(session_id: str, action: str, payload: dict | None = None) ->
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "Automation failed."))
     return result
+
+
+async def release_session(session_id: str) -> None:
+    redis = get_redis()
+    owner = await redis.get(owner_key(session_id))
+    if owner is not None:
+        try:
+            await send_command(redis, worker_queue(owner), "close", session_id)
+        except TimeoutError:
+            pass
+    else:
+        bootstrap = await redis.hgetall(bootstrap_key(session_id))
+        if bootstrap.get("command"):
+            await redis.lrem(NEW_SESSION_QUEUE, 1, bootstrap["command"])
+    await redis.delete(
+        owner_key(session_id),
+        progress_key(session_id),
+        bootstrap_key(session_id),
+        connection_key(session_id),
+    )
+
+
+async def touch_session(session_id: str) -> bool:
+    redis = get_redis()
+    owner = await redis.get(owner_key(session_id))
+    if owner is not None:
+        try:
+            await dispatch(session_id, "heartbeat")
+        except HTTPException:
+            return False
+        await redis.expire(owner_key(session_id), ACTIVE_SESSION_IDLE_SECONDS + 15)
+        return True
+
+    bootstrap = await redis.hgetall(bootstrap_key(session_id))
+    if not bootstrap:
+        return False
+    await redis.hset(bootstrap_key(session_id), "last_seen", str(time.time()))
+    await redis.expire(bootstrap_key(session_id), SESSION_TTL_SECONDS)
+    return True
 
 
 @app.get("/health")
@@ -156,19 +197,35 @@ async def refresh_captcha(session_id: str) -> dict:
 
 @app.post("/sessions/{session_id}/heartbeat")
 async def session_heartbeat(session_id: str) -> dict:
-    redis = get_redis()
-    owner = await redis.get(owner_key(session_id))
-    if owner is not None:
-        result = await dispatch(session_id, "heartbeat")
-        await redis.expire(owner_key(session_id), ACTIVE_SESSION_IDLE_SECONDS + 15)
-        return {"status": "active", **result}
-
-    bootstrap = await redis.hgetall(bootstrap_key(session_id))
-    if not bootstrap:
+    if not await touch_session(session_id):
         raise HTTPException(status_code=404, detail="Session expired. Start again.")
-    await redis.hset(bootstrap_key(session_id), "last_seen", str(time.time()))
-    await redis.expire(bootstrap_key(session_id), SESSION_TTL_SECONDS)
-    return {"status": "queued", "ok": True}
+    return {"ok": True}
+
+
+@app.websocket("/sessions/{session_id}/socket")
+async def session_socket(websocket: WebSocket, session_id: str) -> None:
+    await websocket.accept()
+    redis = get_redis()
+    token = uuid.uuid4().hex
+    if not await touch_session(session_id):
+        await websocket.close(code=4404, reason="Session expired")
+        return
+    await redis.set(connection_key(session_id), token, ex=40)
+
+    try:
+        while True:
+            message = await asyncio.wait_for(websocket.receive_text(), timeout=25)
+            if message != "ping" or not await touch_session(session_id):
+                await websocket.close(code=4404, reason="Session expired")
+                return
+            await redis.set(connection_key(session_id), token, ex=40)
+            await websocket.send_text("pong")
+    except (WebSocketDisconnect, asyncio.TimeoutError):
+        pass
+    finally:
+        await asyncio.sleep(3)
+        if await redis.get(connection_key(session_id)) == token:
+            await release_session(session_id)
 
 
 @app.post("/sessions/{session_id}/login")
@@ -222,16 +279,5 @@ async def run_evaluations(session_id: str, request: EvaluationRequest) -> dict:
 
 @app.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(session_id: str) -> Response:
-    redis = get_redis()
-    owner = await redis.get(owner_key(session_id))
-    if owner is not None:
-        try:
-            await send_command(get_redis(), worker_queue(owner), "close", session_id)
-        except TimeoutError:
-            pass
-    else:
-        bootstrap = await redis.hgetall(bootstrap_key(session_id))
-        if bootstrap.get("command"):
-            await redis.lrem(NEW_SESSION_QUEUE, 1, bootstrap["command"])
-    await redis.delete(owner_key(session_id), progress_key(session_id), bootstrap_key(session_id))
+    await release_session(session_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -327,20 +327,40 @@ def render_journey(active_step: int) -> None:
     st.markdown(f'<div class="journey">{"".join(steps)}</div>', unsafe_allow_html=True)
 
 
-def render_browser_heartbeat(session_id: str) -> None:
-    heartbeat_path = f"/qec-api/sessions/{session_id}/heartbeat"
+def render_session_socket(session_id: str) -> None:
+    socket_path = f"/qec-ws/sessions/{session_id}"
     components.html(
         f"""
         <script>
-        const sendHeartbeat = () => window.parent.fetch({json.dumps(heartbeat_path)}, {{
-            method: "POST",
-            credentials: "same-origin",
-            cache: "no-store",
-            keepalive: true
-        }}).catch(() => {{}});
-        sendHeartbeat();
-        const heartbeatTimer = window.setInterval(sendHeartbeat, 10000);
-        window.addEventListener("pagehide", () => window.clearInterval(heartbeatTimer));
+        const host = window.parent;
+        const sessionId = {json.dumps(session_id)};
+        const socketPath = {json.dumps(socket_path)};
+
+        if (host.__qecSocketSession !== sessionId ||
+            !host.__qecSocket || host.__qecSocket.readyState > WebSocket.OPEN) {{
+            if (host.__qecSocket) host.__qecSocket.close(1000, "session changed");
+            if (host.__qecSocketTimer) host.clearInterval(host.__qecSocketTimer);
+
+            const protocol = host.location.protocol === "https:" ? "wss:" : "ws:";
+            const socket = new host.WebSocket(`${{protocol}}//${{host.location.host}}${{socketPath}}`);
+            host.__qecSocket = socket;
+            host.__qecSocketSession = sessionId;
+
+            socket.addEventListener("open", () => {{
+                socket.send("ping");
+                host.__qecSocketTimer = host.setInterval(() => {{
+                    if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+                }}, 10000);
+            }});
+            socket.addEventListener("close", () => host.clearInterval(host.__qecSocketTimer));
+        }}
+
+        if (!host.__qecSocketCloseInstalled) {{
+            host.__qecSocketCloseInstalled = true;
+            host.addEventListener("pagehide", () => {{
+                if (host.__qecSocket) host.__qecSocket.close(1000, "page closed");
+            }});
+        }}
         </script>
         """,
         height=0,
@@ -453,7 +473,7 @@ if "qec_session_id" not in st.session_state:
     st.stop()
 
 session_id = st.session_state.qec_session_id
-render_browser_heartbeat(session_id)
+render_session_socket(session_id)
 
 if "captcha" not in st.session_state:
     render_journey(1)

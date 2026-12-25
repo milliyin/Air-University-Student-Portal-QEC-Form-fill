@@ -42,6 +42,10 @@ def worker_state_key(worker_id: str) -> str:
     return f"qec:worker:{worker_id}:state"
 
 
+def connection_key(session_id: str) -> str:
+    return f"qec:session:{session_id}:connection"
+
+
 async def send_command(
     redis: Redis,
     queue: str,
