@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import re
 import time
@@ -11,6 +12,12 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 API_URL = os.getenv("API_URL") or st.secrets.get("API_URL", "http://api:8000")
+SITE_URL = "https://auqec.milliyin.dev"
+SEO_TITLE = "Air University QEC Automation | Fast, Free and Private"
+SEO_DESCRIPTION = (
+    "Complete pending Air University teacher, course and online-learning QEC evaluations "
+    "quickly. Free to use, no database, and no credentials or responses stored."
+)
 FORM_LABELS = {
     "teacher": "Teacher Evaluation",
     "course": "Student Course Evaluation",
@@ -40,6 +47,60 @@ CLARITY_TRACKING = """
         t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
         y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
     })(window, document, "clarity", "script", "zx8hgb02kd");
+</script>
+"""
+SEO_STRUCTURED_DATA = {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Air University QEC Automation",
+    "description": SEO_DESCRIPTION,
+    "url": SITE_URL,
+    "applicationCategory": "EducationalApplication",
+    "operatingSystem": "Web",
+    "isAccessibleForFree": True,
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "PKR"},
+    "author": {
+        "@type": "Person",
+        "name": "Milliyin",
+        "url": "https://milliyin.dev",
+        "sameAs": [
+            "https://github.com/milliyin",
+            "https://www.linkedin.com/in/illiyin/",
+        ],
+    },
+}
+SEO_HEAD = f"""
+<script>
+(function() {{
+  const head = window.parent.document.head;
+  const upsertMeta = (selector, attrs) => {{
+    let element = head.querySelector(selector);
+    if (!element) {{ element = window.parent.document.createElement('meta'); head.appendChild(element); }}
+    Object.entries(attrs).forEach(([key, value]) => element.setAttribute(key, value));
+  }};
+  const upsertLink = (rel, href) => {{
+    let element = head.querySelector(`link[rel="${{rel}}"]`);
+    if (!element) {{ element = window.parent.document.createElement('link'); head.appendChild(element); }}
+    element.setAttribute('rel', rel); element.setAttribute('href', href);
+  }};
+  window.parent.document.title = {json.dumps(SEO_TITLE)};
+  upsertMeta('meta[name="description"]', {{name:'description', content:{json.dumps(SEO_DESCRIPTION)}}});
+  upsertMeta('meta[name="author"]', {{name:'author', content:'Milliyin'}});
+  upsertMeta('meta[name="robots"]', {{name:'robots', content:'index, follow, max-image-preview:large'}});
+  upsertMeta('meta[property="og:type"]', {{property:'og:type', content:'website'}});
+  upsertMeta('meta[property="og:site_name"]', {{property:'og:site_name', content:'Air University QEC Automation'}});
+  upsertMeta('meta[property="og:title"]', {{property:'og:title', content:{json.dumps(SEO_TITLE)}}});
+  upsertMeta('meta[property="og:description"]', {{property:'og:description', content:{json.dumps(SEO_DESCRIPTION)}}});
+  upsertMeta('meta[property="og:url"]', {{property:'og:url', content:{json.dumps(SITE_URL)}}});
+  upsertMeta('meta[name="twitter:card"]', {{name:'twitter:card', content:'summary'}});
+  upsertMeta('meta[name="twitter:title"]', {{name:'twitter:title', content:{json.dumps(SEO_TITLE)}}});
+  upsertMeta('meta[name="twitter:description"]', {{name:'twitter:description', content:{json.dumps(SEO_DESCRIPTION)}}});
+  upsertLink('canonical', {json.dumps(SITE_URL)});
+  upsertLink('sitemap', '/sitemap.xml');
+  let schema = head.querySelector('#qec-structured-data');
+  if (!schema) {{ schema = window.parent.document.createElement('script'); schema.id='qec-structured-data'; schema.type='application/ld+json'; head.appendChild(schema); }}
+  schema.textContent = {json.dumps(json.dumps(SEO_STRUCTURED_DATA, separators=(',', ':')))};
+}})();
 </script>
 """
 
@@ -155,6 +216,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 components.html(CLARITY_TRACKING, height=0, width=0)
+components.html(SEO_HEAD, height=0, width=0)
 
 
 def api(method: str, path: str, **kwargs) -> dict:
@@ -277,8 +339,7 @@ def render_queue_wait(session_id: str) -> None:
     first.metric("Queue position", position or "Starting")
     second.metric("Waiting time", f"{elapsed} sec")
     third.metric("Active capacity", f"{service.get('active_sessions', 0)}/{service.get('capacity', 0)}")
-    st.caption("Queued requests do not use a browser slot until admitted.")
-    st.caption("Closing this page automatically expires the queued request shortly afterward.")
+    st.caption("No slot yet? Stay on this page; leaving removes your request automatically.")
     if st.button("Cancel queued request", use_container_width=True):
         close_session()
         st.rerun(scope="app")
@@ -302,10 +363,7 @@ if completion := st.session_state.get("completion_result"):
     for column, (form, count) in zip(columns, completion["completed"].items()):
         column.metric(FORM_LABELS[form], count, "Completed")
 
-    st.info(
-        "The secure browser was destroyed after completion. Checking again starts a fresh private "
-        "scan and asks you to sign in again; completed forms will no longer appear on the portal."
-    )
+    st.info("Session cleared. Scan again to check anything still pending.")
     if st.button("Scan for remaining evaluations", type="primary", use_container_width=True):
         try:
             st.session_state.pop("completion_result", None)
@@ -324,10 +382,9 @@ if "qec_session_id" not in st.session_state:
     st.markdown(
         """
         <div style="text-align:center;margin:.5rem auto 1.1rem;max-width:720px;">
-          <h2 style="color:#143b6b;margin-bottom:.35rem;">Welcome. Get your QEC done without the headache.</h2>
+          <h2 style="color:#143b6b;margin-bottom:.35rem;">Finish QEC without the headache.</h2>
           <p style="color:#687994;margin:0;line-height:1.6;">
-            Sign in, review what is pending, choose your response, and let the secure browser handle
-            the repetitive clicks. It is fast, free to use, and built for Air University students.
+            Sign in, review, choose a response, and run. Fast, free, and private.
           </p>
         </div>
         """,
@@ -336,9 +393,9 @@ if "qec_session_id" not in st.session_state:
     st.markdown(
         """
         <div class="feature-grid">
-          <div class="feature-card"><strong>Save your time</strong><span>Complete repetitive QEC clicks in a guided flow instead of opening every form yourself.</span></div>
-          <div class="feature-card"><strong>Fast and free</strong><span>No installation and no payment. Connect, review, and finish from your browser.</span></div>
-          <div class="feature-card"><strong>Absolutely no database</strong><span>No account details, passwords, or answers are saved. The temporary browser is destroyed after use.</span></div>
+          <div class="feature-card"><strong>Save time</strong><span>One guided run for pending forms.</span></div>
+          <div class="feature-card"><strong>Free</strong><span>No install. No payment.</span></div>
+          <div class="feature-card"><strong>Nothing stored</strong><span>No database, passwords, or answers saved.</span></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -346,7 +403,7 @@ if "qec_session_id" not in st.session_state:
     left, center, right = st.columns([1, 1.45, 1])
     with center:
         st.subheader("Ready to save time?")
-        st.write("Start a private browser session and finish your pending QEC forms.")
+        st.write("Open a private session and finish pending forms.")
         if st.button("Start QEC now - it is free", type="primary", use_container_width=True):
             try:
                 start_secure_session()
@@ -370,7 +427,7 @@ if not st.session_state.get("authenticated"):
     render_journey(2)
     render_service_status()
     st.subheader("Sign in to the QEC portal")
-    st.caption("For security, an unused browser session closes automatically after 10 minutes.")
+    st.caption("Unused sessions close after 10 minutes.")
     st.info(
         "Your **QEC account is separate from the Student Portal account**. "
         "If you have not created a QEC account, [create one here](https://portals.au.edu.pk/QEC/Default.aspx)."
@@ -461,7 +518,7 @@ catalog = st.session_state.get("catalog", {"teachers": [], "courses": [], "onlin
 render_journey(3)
 render_service_status()
 st.success("Signed in successfully. Pending portal information is shown below.")
-st.caption("Inactive browser sessions are released after 10 minutes so the queue can continue.")
+st.caption("Session closes after 10 minutes of inactivity.")
 
 teacher_count = len(catalog["teachers"])
 course_count = len(catalog["courses"])
@@ -514,7 +571,7 @@ st.markdown(
     <div class="ready-card">
       <strong>Ready when you are.</strong> The portal currently shows
       <strong>{total_pending} pending evaluation{'s' if total_pending != 1 else ''}</strong>.
-      Choose one response, add optional feedback, and review before running.
+      Choose a response, add required feedback, and run.
     </div>
     """,
     unsafe_allow_html=True,

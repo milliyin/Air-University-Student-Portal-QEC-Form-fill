@@ -58,4 +58,8 @@ Created by [milliyin](https://github.com/milliyin). Follow on [GitHub](https://g
 
 Microsoft Clarity project `zx8hgb02kd` is loaded by the Streamlit UI for traffic analytics. Keep passwords, CAPTCHA values, registration IDs, and free-text feedback masked in the Clarity project settings, and disclose analytics usage in the published privacy notice.
 
+## SEO
+
+The Streamlit UI injects canonical, description, robots, Open Graph, Twitter Card, author, and `WebApplication` JSON-LD metadata for `https://auqec.milliyin.dev`. For crawler-visible server-rendered tags, include `seo/nginx-seo.conf` inside the domain's Nginx `server` block; it also serves `robots.txt` and `sitemap.xml`.
+
 The original Selenium scripts remain available at the repository root and in `main/` for historical reference. Thanks to `@TheFlash2k` for the earlier script foundations.
